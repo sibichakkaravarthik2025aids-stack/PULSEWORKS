@@ -1,0 +1,38 @@
+import { initialTasks } from '../mocks/data'
+import { getPreviewState } from './previewState'
+
+let tasks = initialTasks.map((task) => ({ ...task }))
+
+const delay = () => new Promise((resolve) => window.setTimeout(resolve, 450))
+
+async function applyState(result) {
+  await delay()
+  const state = getPreviewState()
+  if (state === 'loading') throw new Error('Loading preview')
+  if (state === 'error') throw new Error('A simulated demo state error occurred')
+  if (state === 'empty') return Array.isArray(result) ? [] : null
+  return result
+}
+
+/** @type {import('./types').ApiClient} */
+export const mockClient = {
+  async listTasks() {
+    try {
+      return await applyState(tasks.map((task) => ({ ...task })))
+    } catch (error) {
+      if (error.message === 'Loading preview') throw error
+      throw error
+    }
+  },
+  async createTask(input) {
+    await delay()
+    if (getPreviewState() === 'error') throw new Error('A simulated demo state error occurred')
+    const task = { id: Date.now(), ...input }
+    tasks = [task, ...tasks]
+    return task
+  },
+  async resetTasks() {
+    tasks = initialTasks.map((task) => ({ ...task }))
+    return await applyState(tasks.map((task) => ({ ...task })))
+  },
+}
