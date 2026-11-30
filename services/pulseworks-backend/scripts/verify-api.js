@@ -1,0 +1,289 @@
+const assert = require('node:assert/strict')
+const path = require('node:path')
+
+const backendDirectory = path.join(__dirname, '..')
+const mongoose = require(path.join(backendDirectory, 'node_modules', 'mongoose'))
+const bcrypt = require(path.join(backendDirectory, 'node_modules', 'bcryptjs'))
+const app = require(path.join(backendDirectory, 'server.js'))
+const User = require(path.join(backendDirectory, 'models', 'User.js'))
+const Task = require(path.join(backendDirectory, 'models', 'Task.js'))
+const errorMiddleware = require(path.join(backendDirectory, 'middleware', 'errorMiddleware.js'))
+const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/pulseworks'
+const email = `pulseworks-verify-${process.pid}-${Date.now()}@example.test`
+const passed = []
+let server
+let userId
+let taskId
+
+async function verify(label, test) {
+  await test()
+  passed.push(label)
+  console.log(`PASS ${label}`)
+}
+
+async function request(baseUrl, route, options = {}) {
+  const headers = {}
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+  if (options.origin) {
+    headers.Origin = options.origin
+  }
+
+  const response = await fetch(`${baseUrl}${route}`, {
+    method: options.method || 'GET',
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  })
+  const payload = response.status === 204 ? null : await response.json()
+  return { response, payload }
+}
+
+function captureErrorResponse(error) {
+  const response = {
+    headersSent: false,
+    status(code) {
+      this.statusCode = code
+      return this
+    },
+    json(body) {
+      this.body = body
+      return this
+    },
+  }
+  errorMiddleware(error, {}, response, () => {})
+  return response
+}
+
+async function run() {
+  await mongoose.connect(mongoUri)
+  await Promise.all([User.init(), Task.init()])
+  server = await new Promise((resolve, reject) => {
+    const listener = app.listen(0, () => resolve(listener))
+    listener.once('error', reject)
+  })
+  const baseUrl = `http://127.0.0.1:${server.address().port}`
+
+  await verify('Helmet headers and x-powered-by removal', async () => {
+    const { response } = await request(baseUrl, '/api/users')
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+    assert.ok(response.headers.get('x-frame-options'))
+    assert.equal(response.headers.get('x-powered-by'), null)
+  })
+
+  await verify('restricted CORS and no-Origin requests', async () => {
+    const allowed = await request(baseUrl, '/api/users', { origin: 'http://localhost:5173' })
+    const denied = await request(baseUrl, '/api/users', { origin: 'https://untrusted.example' })
+    const serverSide = await request(baseUrl, '/api/users')
+    assert.equal(allowed.response.headers.get('access-control-allow-origin'), 'http://localhost:5173')
+    assert.equal(denied.response.headers.get('access-control-allow-origin'), null)
+    assert.equal(serverSide.response.status, 200)
+  })
+
+  await verify('global error middleware hides internal details', async () => {
+    const originalConsoleError = console.error
+    console.error = () => {}
+    let response
+    let validationResponse
+    let databaseResponse
+    try {
+      response = captureErrorResponse(new Error('private database detail'))
+      validationResponse = captureErrorResponse(new mongoose.Error.ValidationError())
+      const databaseError = new Error('private connection detail')
+      databaseError.name = 'MongoNetworkError'
+      databaseResponse = captureErrorResponse(databaseError)
+    } finally {
+      console.error = originalConsoleError
+    }
+    assert.equal(response.statusCode, 500)
+    assert.equal(response.body.message, 'Internal server error.')
+    assert.equal(JSON.stringify(response.body).includes('private database detail'), false)
+    assert.equal(validationResponse.statusCode, 400)
+    assert.equal(databaseResponse.statusCode, 503)
+    assert.equal(databaseResponse.body.message, 'Database is temporarily unavailable.')
+  })
+
+  await verify('404, malformed JSON, and oversized body handling', async () => {
+    let result = await request(baseUrl, '/route-that-does-not-exist')
+    assert.equal(result.response.status, 404)
+    result = await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid json',
+    })
+    assert.equal(result.status, 400)
+    result = await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: 'x'.repeat(12 * 1024) }),
+    })
+    assert.equal(result.status, 413)
+  })
+
+  await verify('user input validation and Mongo operator sanitization', async () => {
+    let result = await request(baseUrl, '/api/users', {
+      method: 'POST',
+      body: { name: 'Test User', email: 'not-an-email', password: 'valid-pass-123' },
+    })
+    assert.equal(result.response.status, 400)
+    result = await request(baseUrl, '/api/users', {
+      method: 'POST',
+      body: { name: 'Test User', email, password: 'short' },
+    })
+    assert.equal(result.response.status, 400)
+    result = await request(baseUrl, '/api/users', {
+      method: 'POST',
+      body: { name: 'Test User', email, password: 'valid-pass-123', isAdmin: true },
+    })
+    assert.equal(result.response.status, 400)
+    result = await request(baseUrl, '/api/users', {
+      method: 'POST',
+      body: { $where: 'this.password' },
+    })
+    assert.equal(result.response.status, 400)
+    result = await request(baseUrl, '/api/users/not-an-object-id')
+    assert.equal(result.response.status, 400)
+  })
+
+  await verify('user create and duplicate-email conflict', async () => {
+    const created = await request(baseUrl, '/api/users', {
+      method: 'POST',
+      body: { name: ' Verification User ', email: email.toUpperCase(), password: 'initial-pass-123' },
+    })
+    assert.equal(created.response.status, 201)
+    assert.equal(created.payload.data.name, 'Verification User')
+    assert.equal(created.payload.data.email, email)
+    assert.equal(Object.hasOwn(created.payload.data, 'password'), false)
+    userId = created.payload.data._id
+
+    const duplicate = await request(baseUrl, '/api/users', {
+      method: 'POST',
+      body: { name: 'Duplicate User', email, password: 'initial-pass-123' },
+    })
+    assert.equal(duplicate.response.status, 409)
+  })
+
+  await verify('user list and read-by-id never expose passwords', async () => {
+    const list = await request(baseUrl, '/api/users')
+    const listedUser = list.payload.data.find((user) => user._id === userId)
+    assert.ok(listedUser)
+    assert.equal(Object.hasOwn(listedUser, 'password'), false)
+
+    const read = await request(baseUrl, `/api/users/${userId}`)
+    assert.equal(read.response.status, 200)
+    assert.equal(Object.hasOwn(read.payload.data, 'password'), false)
+  })
+
+  await verify('user update hashes passwords and data persists after reconnect', async () => {
+    const updated = await request(baseUrl, `/api/users/${userId}`, {
+      method: 'PUT',
+      body: { name: 'Updated Verification User', password: 'replacement-pass-456' },
+    })
+    assert.equal(updated.response.status, 200)
+    assert.equal(updated.payload.data.name, 'Updated Verification User')
+    assert.equal(Object.hasOwn(updated.payload.data, 'password'), false)
+
+    const storedUser = await User.findById(userId).select('+password')
+    assert.ok(await bcrypt.compare('replacement-pass-456', storedUser.password))
+    await mongoose.disconnect()
+    await mongoose.connect(mongoUri)
+    assert.equal((await User.findById(userId)).name, 'Updated Verification User')
+  })
+
+  await verify('task create, list, and read-by-id', async () => {
+    const created = await request(baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: {
+        title: ' Verify task ',
+        description: 'Temporary API verification task',
+        priority: 'High',
+        status: 'Pending',
+        user: userId,
+      },
+    })
+    assert.equal(created.response.status, 201)
+    assert.equal(created.payload.data.title, 'Verify task')
+    assert.equal(created.payload.data.user, userId)
+    taskId = created.payload.data._id
+
+    await mongoose.disconnect()
+    await mongoose.connect(mongoUri)
+    assert.equal((await Task.findById(taskId)).title, 'Verify task')
+
+    const list = await request(baseUrl, '/api/tasks')
+    assert.ok(list.payload.data.some((task) => task._id === taskId))
+    const read = await request(baseUrl, `/api/tasks/${taskId}`)
+    assert.equal(read.response.status, 200)
+    assert.equal(read.payload.data.status, 'Pending')
+  })
+
+  await verify('task validation, referenced user, and protected fields', async () => {
+    let result = await request(baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: { title: 'Invalid priority', user: userId, priority: 'Urgent' },
+    })
+    assert.equal(result.response.status, 400)
+    result = await request(baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: { title: 'Missing owner', user: '000000000000000000000000' },
+    })
+    assert.equal(result.response.status, 404)
+    result = await request(baseUrl, `/api/tasks/${taskId}`, {
+      method: 'PUT',
+      body: { user: '000000000000000000000000' },
+    })
+    assert.equal(result.response.status, 400)
+    result = await request(baseUrl, `/api/tasks/${taskId}`, {
+      method: 'PUT',
+      body: { _id: '000000000000000000000000' },
+    })
+    assert.equal(result.response.status, 400)
+    result = await request(baseUrl, `/api/tasks/${taskId}`, {
+      method: 'PUT',
+      body: { title: 'x'.repeat(101) },
+    })
+    assert.equal(result.response.status, 400)
+  })
+
+  await verify('task update, delete, and safe user deletion policy', async () => {
+    const updated = await request(baseUrl, `/api/tasks/${taskId}`, {
+      method: 'PUT',
+      body: { title: 'Updated verification task', status: 'Completed' },
+    })
+    assert.equal(updated.response.status, 200)
+    assert.equal(updated.payload.data.status, 'Completed')
+
+    let result = await request(baseUrl, `/api/users/${userId}`, { method: 'DELETE' })
+    assert.equal(result.response.status, 409)
+    result = await request(baseUrl, `/api/tasks/${taskId}`, { method: 'DELETE' })
+    assert.equal(result.response.status, 204)
+    taskId = undefined
+    result = await request(baseUrl, `/api/tasks/${updated.payload.data._id}`)
+    assert.equal(result.response.status, 404)
+
+    result = await request(baseUrl, `/api/users/${userId}`, { method: 'DELETE' })
+    assert.equal(result.response.status, 204)
+    userId = undefined
+    result = await request(baseUrl, `/api/users/${updated.payload.data.user}`)
+    assert.equal(result.response.status, 404)
+  })
+}
+
+run()
+  .then(() => {
+    console.log(`\n${passed.length} verification groups passed.`)
+  })
+  .catch((error) => {
+    console.error(`FAIL ${error.stack || error.message}`)
+    process.exitCode = 1
+  })
+  .finally(async () => {
+    if (mongoose.connection.readyState === 0) {
+      await mongoose.connect(mongoUri).catch(() => {})
+    }
+    if (taskId) await Task.deleteOne({ _id: taskId }).catch(() => {})
+    if (userId) await User.deleteOne({ _id: userId }).catch(() => {})
+    if (server) await new Promise((resolve) => server.close(resolve))
+    await mongoose.disconnect().catch(() => {})
+  })
