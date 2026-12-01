@@ -1,5 +1,6 @@
 const Task = require('../models/Task')
 const User = require('../models/User')
+const uploadImage = require('../config/cloudinary')
 const asyncHandler = require('../middleware/asyncHandler')
 const {
   assertAllowedFields,
@@ -82,6 +83,22 @@ const updateTask = asyncHandler(async (req, res) => {
   return res.json({ success: true, data: task })
 })
 
+const addTaskAttachment = asyncHandler(async (req, res) => {
+  const id = validateObjectId(req.params.id)
+  const task = await Task.findById(id)
+  if (!task) {
+    throw notFound('Task not found.')
+  }
+  if (!req.file) {
+    throw badRequest('An image file is required.')
+  }
+
+  const attachmentUrl = await uploadImage(req.file.buffer)
+  task.attachments.push(attachmentUrl)
+  await task.save()
+  return res.status(201).json({ success: true, data: task })
+})
+
 const deleteTask = asyncHandler(async (req, res) => {
   const id = validateObjectId(req.params.id)
   const task = await Task.findByIdAndDelete(id)
@@ -93,6 +110,7 @@ const deleteTask = asyncHandler(async (req, res) => {
 
 module.exports = {
   createTask,
+  addTaskAttachment,
   deleteTask,
   getTaskById,
   getTasks,

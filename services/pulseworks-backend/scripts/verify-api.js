@@ -8,6 +8,7 @@ const app = require(path.join(backendDirectory, 'server.js'))
 const User = require(path.join(backendDirectory, 'models', 'User.js'))
 const Task = require(path.join(backendDirectory, 'models', 'Task.js'))
 const errorMiddleware = require(path.join(backendDirectory, 'middleware', 'errorMiddleware.js'))
+const cloudinary = require(path.join(backendDirectory, 'node_modules', 'cloudinary')).v2
 const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/pulseworks'
 const email = `pulseworks-verify-${process.pid}-${Date.now()}@example.test`
 const passed = []
@@ -37,6 +38,15 @@ async function request(baseUrl, route, options = {}) {
   })
   const payload = response.status === 204 ? null : await response.json()
   return { response, payload }
+}
+
+async function uploadRequest(baseUrl, route, file) {
+  const form = new FormData()
+  if (file) {
+    form.append('image', new Blob([file.buffer], { type: file.type }), file.name)
+  }
+  const response = await fetch(`${baseUrl}${route}`, { method: 'POST', body: form })
+  return { response, payload: await response.json() }
 }
 
 function captureErrorResponse(error) {
@@ -244,6 +254,70 @@ async function run() {
       body: { title: 'x'.repeat(101) },
     })
     assert.equal(result.response.status, 400)
+  })
+
+  await verify('task image attachment validation and HTTPS persistence', async () => {
+    const route = `/api/tasks/${taskId}/attachments`
+    let result = await uploadRequest(baseUrl, route)
+    assert.equal(result.response.status, 400)
+
+    result = await uploadRequest(baseUrl, route, {
+      buffer: Buffer.from('not an image'),
+      type: 'text/plain',
+      name: 'notes.txt',
+    })
+    assert.equal(result.response.status, 400)
+
+    result = await uploadRequest(baseUrl, route, {
+      buffer: Buffer.alloc(5 * 1024 * 1024 + 1),
+      type: 'image/png',
+      name: 'large.png',
+    })
+    assert.equal(result.response.status, 413)
+
+    result = await uploadRequest(baseUrl, route, {
+      buffer: Buffer.from('not a PNG'),
+      type: 'image/png',
+      name: 'spoofed.png',
+    })
+    assert.equal(result.response.status, 400)
+
+    const originalUploadStream = cloudinary.uploader.upload_stream
+    const originalCredentials = {
+      CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME,
+      CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY,
+      CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET,
+    }
+    cloudinary.uploader.upload_stream = (options, callback) => {
+      const { Writable } = require('node:stream')
+      const stream = new Writable({ write(chunk, encoding, done) { done() } })
+      stream.on('finish', () => callback(null, {
+        secure_url: 'https://res.cloudinary.com/pulseworks/image/upload/task-image.png',
+      }))
+      return stream
+    }
+    process.env.CLOUDINARY_CLOUD_NAME = 'test-cloud'
+    process.env.CLOUDINARY_API_KEY = 'test-key'
+    process.env.CLOUDINARY_API_SECRET = 'test-secret'
+    try {
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2cAAAAASUVORK5CYII=', 'base64')
+      result = await uploadRequest(baseUrl, route, {
+        buffer: png,
+        type: 'image/png',
+        name: 'pixel.png',
+      })
+      assert.equal(result.response.status, 201)
+      const secureUrl = 'https://res.cloudinary.com/pulseworks/image/upload/task-image.png'
+      assert.ok(result.payload.data.attachments.includes(secureUrl))
+      const storedTask = await Task.findById(taskId)
+      assert.ok(storedTask.attachments.includes(secureUrl))
+    } finally {
+      cloudinary.uploader.upload_stream = originalUploadStream
+      for (const [name, value] of Object.entries(originalCredentials)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
   })
 
   await verify('task update, delete, and safe user deletion policy', async () => {

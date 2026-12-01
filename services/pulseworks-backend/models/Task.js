@@ -29,6 +29,20 @@ const taskSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+    attachments: {
+      type: [String],
+      default: [],
+      validate: {
+        validator: (attachments) => attachments.every((url) => {
+          try {
+            return new URL(url).protocol === 'https:'
+          } catch {
+            return false
+          }
+        }),
+        message: 'Task attachments must be HTTPS URLs.',
+      },
+    },
   },
   { timestamps: true },
 )

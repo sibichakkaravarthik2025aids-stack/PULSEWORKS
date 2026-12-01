@@ -15,6 +15,11 @@ function errorMiddleware(error, req, res, next) {
   } else if (error.name === 'CastError' || error.name === 'BSONError') {
     statusCode = 400
     message = 'A supplied identifier or value is invalid.'
+  } else if (error.name === 'MulterError') {
+    statusCode = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400
+    message = error.code === 'LIMIT_FILE_SIZE'
+      ? 'Image must be 5 MB or smaller.'
+      : 'Invalid image upload request.'
   } else if (
     error.name === 'MongoServerSelectionError' ||
     error.name === 'MongoNetworkError' ||
