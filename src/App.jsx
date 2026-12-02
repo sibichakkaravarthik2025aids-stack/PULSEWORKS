@@ -84,6 +84,11 @@ function TaskCard({ task }) {
 
 function App() {
   const previewState = api.mode === 'demo' ? getPreviewState() : 'data'
+  const [currentUser, setCurrentUser] = useState(null)
+  const [authLoading, setAuthLoading] = useState(api.mode === 'external')
+  const [authMode, setAuthMode] = useState('login')
+  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' })
+  const [authError, setAuthError] = useState('')
   const [tasks, setTasks] = useState([])
   const [loading, setLoading] = useState(previewState === 'loading')
   const [loadError, setLoadError] = useState(previewState === 'error' ? 'A simulated demo state error occurred.' : '')
@@ -113,6 +118,17 @@ function App() {
       setLoading(false)
     }
   }
+
+  useEffect(() => {
+    if (api.mode !== 'external') {
+      setAuthLoading(false)
+      return
+    }
+    api.getCurrentUser()
+      .then(setCurrentUser)
+      .catch(() => setCurrentUser(null))
+      .finally(() => setAuthLoading(false))
+  }, [])
 
   useEffect(() => {
     if (previewState === 'loading' || previewState === 'error') return
@@ -173,6 +189,27 @@ function App() {
     }
   }
 
+  async function handleAuthSubmit(event) {
+    event.preventDefault()
+    setAuthError('')
+    try {
+      const user = authMode === 'register'
+        ? await api.register(authForm)
+        : await api.login({ email: authForm.email, password: authForm.password })
+      setCurrentUser(user)
+    } catch (error) {
+      setAuthError(error.message || 'Authentication failed.')
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await api.logout()
+    } finally {
+      setCurrentUser(null)
+    }
+  }
+
   async function resetTasks() {
     setLoading(true)
     setLoadError('')
@@ -184,6 +221,37 @@ function App() {
     } finally {
       setLoading(false)
     }
+  }
+
+  if (api.mode === 'external' && authLoading) {
+    return (
+      <FluentProvider theme={webLightTheme} className="app-shell">
+        <main className="main"><Card appearance="outline" className="page-empty">Checking your session...</Card></main>
+      </FluentProvider>
+    )
+  }
+
+  if (api.mode === 'external' && !currentUser) {
+    return (
+      <FluentProvider theme={webLightTheme} className="app-shell">
+        <main className="main">
+          <Card appearance="outline" className="settings-panel" style={{ maxWidth: 420, margin: '10vh auto' }}>
+            <h1>PulseWorks</h1>
+            <div className="form-row">
+              <Button appearance={authMode === 'login' ? 'primary' : 'secondary'} onClick={() => setAuthMode('login')}>Login</Button>
+              <Button appearance={authMode === 'register' ? 'primary' : 'secondary'} onClick={() => setAuthMode('register')}>Register</Button>
+            </div>
+            <form onSubmit={handleAuthSubmit}>
+              {authMode === 'register' && <Field label="Name"><Input value={authForm.name} onChange={(event) => setAuthForm((value) => ({ ...value, name: event.target.value }))} required /></Field>}
+              <Field label="Email"><Input type="email" value={authForm.email} onChange={(event) => setAuthForm((value) => ({ ...value, email: event.target.value }))} required /></Field>
+              <Field label="Password"><Input type="password" value={authForm.password} onChange={(event) => setAuthForm((value) => ({ ...value, password: event.target.value }))} required /></Field>
+              {authError && <MessageBar intent="error"><MessageBarBody>{authError}</MessageBarBody></MessageBar>}
+              <Button appearance="primary" type="submit">{authMode === 'login' ? 'Login' : 'Create account'}</Button>
+            </form>
+          </Card>
+        </main>
+      </FluentProvider>
+    )
   }
 
   const counts = {
@@ -221,11 +289,12 @@ function App() {
             <MenuPopover>
               <MenuList>
                 <MenuItem disabled className="profile-menu__identity">
-                  <span><strong>Alex Morgan</strong><small>Product team</small></span>
+                  <span><strong>{currentUser?.name || 'Alex Morgan'}</strong><small>{currentUser?.role || 'Member'}</small></span>
                 </MenuItem>
                 <MenuItem icon={<SettingsRegular />} onClick={() => { window.location.hash = '#settings' }}>
                   Account settings
                 </MenuItem>
+                {api.mode === 'external' && <MenuItem onClick={handleLogout}>Logout</MenuItem>}
               </MenuList>
             </MenuPopover>
           </Menu>
@@ -253,7 +322,7 @@ function App() {
         </nav>
         <div className="sidebar__footer">
           <Avatar name="Alex Morgan" initials="AM" size={32} />
-          <div><strong>Alex Morgan</strong><small>Product team</small></div>
+          <div><strong>{currentUser?.name || 'Alex Morgan'}</strong><small>{currentUser?.role || 'Member'}</small></div>
         </div>
       </aside>
       {sidebarOpen && <button className="sidebar-backdrop" type="button" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
@@ -367,7 +436,7 @@ function App() {
             <div className="settings-sections">
               <Card appearance="outline" className="settings-panel">
                 <h2>Workspace</h2>
-                <dl><div><dt>Name</dt><dd>PulseWorks</dd></div><div><dt>Signed in as</dt><dd>Alex Morgan</dd></div></dl>
+                <dl><div><dt>Name</dt><dd>PulseWorks</dd></div><div><dt>Signed in as</dt><dd>{currentUser?.name || 'Alex Morgan'} ({currentUser?.role || 'member'})</dd></div></dl>
               </Card>
               <Card appearance="outline" className="settings-panel">
                 <h2>Task data</h2>

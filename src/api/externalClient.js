@@ -38,7 +38,7 @@ export function createExternalClient(baseUrl) {
     try {
       response = await fetch(new URL(path, endpoint), {
         ...options,
-        credentials: 'omit',
+        credentials: 'include',
         headers: { Accept: 'application/json', ...options.headers },
         redirect: 'error',
         signal: controller.signal,
@@ -64,16 +64,41 @@ export function createExternalClient(baseUrl) {
   return {
     canReset: false,
     mode: 'external',
+    async getCurrentUser() {
+      const response = await request('auth/me')
+      return response.data
+    },
+    async register(input) {
+      const response = await request('auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      })
+      return response.data
+    },
+    async login(input) {
+      const response = await request('auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      })
+      return response.data
+    },
+    async logout() {
+      return await request('auth/logout', { method: 'POST' })
+    },
     async listTasks() {
-      return parseResponse(taskListResponseSchema, await request('tasks'))
+      const response = await request('tasks')
+      return parseResponse(taskListResponseSchema, response.data)
     },
     async createTask(input) {
       const validatedInput = taskSchema.parse(input)
-      return parseResponse(taskResponseSchema, await request('tasks', {
+      const response = await request('tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(validatedInput),
-      }))
+      })
+      return parseResponse(taskResponseSchema, response.data)
     },
     async resetTasks() {
       throw new Error('Reset is only available in demo mode.')

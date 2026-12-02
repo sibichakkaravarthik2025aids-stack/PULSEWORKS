@@ -2,6 +2,7 @@ const Task = require('../models/Task')
 const User = require('../models/User')
 const uploadImage = require('../config/cloudinary')
 const asyncHandler = require('../middleware/asyncHandler')
+const { forbidden } = require('../middleware/auth')
 const {
   assertAllowedFields,
   badRequest,
@@ -46,8 +47,13 @@ function parseTaskFields(body, allowedFields, options = {}) {
 
 const createTask = asyncHandler(async (req, res) => {
   const fields = parseTaskFields(req.body, createFields, {
-    requiredFields: ['title', 'user'],
+    requiredFields: ['title'],
   })
+  if (req.user.role === 'member') {
+    fields.user = req.user._id
+  } else {
+    if (!fields.user) throw badRequest('Field "user" is required.')
+  }
   if (!(await User.exists({ _id: fields.user }))) {
     throw notFound('Referenced user not found.')
   }
@@ -57,7 +63,8 @@ const createTask = asyncHandler(async (req, res) => {
 })
 
 const getTasks = asyncHandler(async (req, res) => {
-  const tasks = await Task.find().sort({ createdAt: -1 })
+  const filter = req.user.role === 'admin' ? {} : { user: req.user._id }
+  const tasks = await Task.find(filter).sort({ createdAt: -1 })
   return res.json({ success: true, data: tasks })
 })
 
@@ -67,12 +74,20 @@ const getTaskById = asyncHandler(async (req, res) => {
   if (!task) {
     throw notFound('Task not found.')
   }
+  if (req.user.role !== 'admin' && task.user.toString() !== req.user._id.toString()) {
+    throw forbidden()
+  }
   return res.json({ success: true, data: task })
 })
 
 const updateTask = asyncHandler(async (req, res) => {
   const id = validateObjectId(req.params.id)
   const updates = parseTaskFields(req.body, updateFields, { requireAtLeastOne: true })
+  const existingTask = await Task.findById(id)
+  if (!existingTask) throw notFound('Task not found.')
+  if (req.user.role !== 'admin' && existingTask.user.toString() !== req.user._id.toString()) {
+    throw forbidden()
+  }
   const task = await Task.findByIdAndUpdate(id, updates, {
     new: true,
     runValidators: true,
@@ -89,6 +104,9 @@ const addTaskAttachment = asyncHandler(async (req, res) => {
   if (!task) {
     throw notFound('Task not found.')
   }
+  if (req.user.role !== 'admin' && task.user.toString() !== req.user._id.toString()) {
+    throw forbidden()
+  }
   if (!req.file) {
     throw badRequest('An image file is required.')
   }
@@ -101,6 +119,11 @@ const addTaskAttachment = asyncHandler(async (req, res) => {
 
 const deleteTask = asyncHandler(async (req, res) => {
   const id = validateObjectId(req.params.id)
+  const existingTask = await Task.findById(id)
+  if (!existingTask) throw notFound('Task not found.')
+  if (req.user.role !== 'admin' && existingTask.user.toString() !== req.user._id.toString()) {
+    throw forbidden()
+  }
   const task = await Task.findByIdAndDelete(id)
   if (!task) {
     throw notFound('Task not found.')

@@ -10,7 +10,7 @@ const {
   validateObjectId,
 } = require('../utils/validation')
 
-const userFields = ['name', 'email', 'password']
+const userFields = ['name', 'email', 'password', 'role']
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function safeUser(user) {
@@ -18,6 +18,7 @@ function safeUser(user) {
     _id: user._id.toString(),
     name: user.name,
     email: user.email,
+    role: user.role,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   }
@@ -47,13 +48,19 @@ function parseUserFields(body, options = {}) {
       throw badRequest('Field "password" must be no more than 72 bytes.')
     }
   }
+  if (Object.prototype.hasOwnProperty.call(body, 'role')) {
+    updates.role = readString(body, 'role', { required: true })
+    if (!['admin', 'member'].includes(updates.role)) {
+      throw badRequest('Field "role" must be admin or member.')
+    }
+  }
 
   return updates
 }
 
 const createUser = asyncHandler(async (req, res) => {
   const fields = parseUserFields(req.body, {
-    requiredFields: userFields,
+    requiredFields: ['name', 'email', 'password'],
   })
   const user = await User.create(fields)
   return res.status(201).json({ success: true, data: safeUser(user) })

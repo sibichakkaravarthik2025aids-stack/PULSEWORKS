@@ -29,6 +29,11 @@ const userSchema = new mongoose.Schema(
         message: 'Password must be no more than 72 bytes.',
       },
     },
+    role: {
+      type: String,
+      enum: ['admin', 'member'],
+      default: 'member',
+    },
   },
   { timestamps: true },
 )

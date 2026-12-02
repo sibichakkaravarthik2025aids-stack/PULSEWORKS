@@ -12,7 +12,15 @@
  *
  * @typedef {Omit<Task, 'id'>} CreateTaskInput
  *
+ * @typedef {{_id: string, name: string, email: string, role: 'admin' | 'member'}} User
+ * @typedef {{name: string, email: string, password: string}} RegisterInput
+ * @typedef {{email: string, password: string}} LoginInput
+ *
  * @typedef {object} ApiClient
+ * @property {() => Promise<User>} getCurrentUser
+ * @property {(input: RegisterInput) => Promise<User>} register
+ * @property {(input: LoginInput) => Promise<User>} login
+ * @property {() => Promise<{success: boolean}>} logout
  * @property {() => Promise<Task[]>} listTasks
  * @property {(input: CreateTaskInput) => Promise<Task>} createTask
  * @property {() => Promise<Task[]>} resetTasks

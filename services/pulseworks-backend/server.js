@@ -2,6 +2,7 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
+const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const express = require('express');
 const helmet = require('helmet');
@@ -11,6 +12,7 @@ const connectDB = require('./config/db');
 const errorMiddleware = require('./middleware/errorMiddleware');
 const notFound = require('./middleware/notFound');
 
+const authRoutes = require('./routes/authRoutes');
 const taskRoutes = require('./routes/taskRoutes');
 const userRoutes = require('./routes/userRoutes');
 
@@ -46,14 +48,17 @@ app.use(
     origin(origin, callback) {
       callback(null, !origin || origin === frontendOrigin);
     },
+    credentials: true,
   })
 );
 
 // Request parsing and sanitization
+app.use(cookieParser());
 app.use(express.json({ limit: '10kb' }));
 app.use(mongoSanitize());
 
 // API routes
+app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/tasks', taskRoutes);
 
