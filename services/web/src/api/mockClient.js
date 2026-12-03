@@ -31,6 +31,15 @@ export const mockClient = {
     tasks = [task, ...tasks]
     return task
   },
+  async summarizeTask(taskId) {
+    await delay()
+    const task = tasks.find((item) => String(item.id) === String(taskId))
+    if (!task) throw new Error('Task not found.')
+    const text = [task.title, task.description].filter(Boolean).join(': ')
+    const words = text.split(/\s+/).filter(Boolean)
+    const summary = words.slice(0, 32).join(' ')
+    return { summary: summary.length < text.length ? `${summary}.` : summary }
+  },
   async resetTasks() {
     tasks = initialTasks.map((task) => ({ ...task }))
     return await applyState(tasks.map((task) => ({ ...task })))

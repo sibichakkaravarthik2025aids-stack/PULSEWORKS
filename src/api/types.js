@@ -23,6 +23,7 @@
  * @property {() => Promise<{success: boolean}>} logout
  * @property {() => Promise<Task[]>} listTasks
  * @property {(input: CreateTaskInput) => Promise<Task>} createTask
+ * @property {(taskId: number | string) => Promise<{summary: string, taskId?: string}>} summarizeTask
  * @property {() => Promise<Task[]>} resetTasks
  * @property {boolean} canReset
  * @property {'demo' | 'external' | 'unconfigured' | 'invalid'} mode

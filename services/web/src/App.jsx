@@ -30,6 +30,7 @@ import {
   PersonRegular,
   SearchRegular,
   SettingsRegular,
+  SparkleRegular,
   TimerRegular,
 } from '@fluentui/react-icons'
 import { api } from './api'
@@ -60,6 +61,23 @@ function formatDate(value) {
 }
 
 function TaskCard({ task }) {
+  const [summary, setSummary] = useState('')
+  const [summaryLoading, setSummaryLoading] = useState(false)
+  const [summaryError, setSummaryError] = useState('')
+
+  async function summarizeTask() {
+    setSummaryLoading(true)
+    setSummaryError('')
+    try {
+      const result = await api.summarizeTask(task.id)
+      setSummary(result.summary)
+    } catch (error) {
+      setSummaryError(error.message || 'Could not summarize this task.')
+    } finally {
+      setSummaryLoading(false)
+    }
+  }
+
   return (
     <Card className="task-card" appearance="outline">
       <CardPreview className="task-card__top">
@@ -70,6 +88,13 @@ function TaskCard({ task }) {
       </CardPreview>
       <CardHeader header={<Title1 as="h3">{task.title}</Title1>} />
       <p>{task.description}</p>
+      {summary && <div className="task-summary" role="status"><SparkleRegular /><span><strong>AI summary</strong>{summary}</span></div>}
+      {summaryError && <p className="task-summary-error" role="alert">{summaryError}</p>}
+      <div className="task-card__actions">
+        <Button appearance="subtle" icon={<SparkleRegular />} onClick={summarizeTask} disabled={summaryLoading}>
+          {summaryLoading ? 'Summarizing...' : summary ? 'Summarize again' : 'Auto-summarize'}
+        </Button>
+      </div>
       <footer>
         <span className={`status status--${task.status.toLowerCase().replaceAll(' ', '-')}`}><i />{task.status}</span>
         <span className="due"><CalendarRegular />{formatDate(task.dueDate)}</span>

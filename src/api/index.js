@@ -13,6 +13,7 @@ if (import.meta.env.VITE_DEMO_MODE === 'false') {
 			mode: import.meta.env.VITE_TASKS_API_URL ? 'invalid' : 'unconfigured',
 			async listTasks() { throw new Error('Configure a valid external tasks API URL.') },
 			async createTask() { throw new Error('Configure a valid external tasks API URL.') },
+			async summarizeTask() { throw new Error('Configure a valid external tasks API URL.') },
 			async resetTasks() { throw new Error('Reset is only available in demo mode.') },
 		}
 	}

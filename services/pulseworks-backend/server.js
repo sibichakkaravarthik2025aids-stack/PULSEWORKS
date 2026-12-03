@@ -14,8 +14,7 @@ const notFound = require('./middleware/notFound');
 
 const authRoutes = require('./routes/authRoutes');
 const taskRoutes = require('./routes/taskRoutes');
-const userRoutes = require('./routes/userRoutes');
-
+const userRoutes = require('./routes/userRoutes');const aiRoutes = require('./routes/aiRoutes')
 const frontendUrl = process.env.FRONTEND_URL;
 
 if (!frontendUrl) {
@@ -61,6 +60,7 @@ app.use(mongoSanitize());
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/tasks', taskRoutes);
+app.use('/api/ai', aiRoutes);
 
 // Welcome route
 app.get('/', (req, res) => {

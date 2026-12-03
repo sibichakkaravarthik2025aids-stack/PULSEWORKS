@@ -15,5 +15,6 @@
  * @typedef {object} ApiClient
  * @property {() => Promise<Task[]>} listTasks
  * @property {(input: CreateTaskInput) => Promise<Task>} createTask
+ * @property {(taskId: number | string) => Promise<{summary: string}>} summarizeTask
  * @property {() => Promise<Task[]>} resetTasks
  */

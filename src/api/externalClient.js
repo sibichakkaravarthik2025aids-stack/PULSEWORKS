@@ -3,6 +3,10 @@ import { taskSchema } from '../taskSchema'
 
 const taskResponseSchema = taskSchema.extend({ id: z.number().int().positive() }).strict()
 const taskListResponseSchema = z.array(taskResponseSchema).max(500)
+const summaryResponseSchema = z.object({
+  summary: z.string().trim().min(1).max(500),
+  taskId: z.string().optional(),
+}).strict()
 const requestTimeoutMs = 10000
 
 function parseBaseUrl(value) {
@@ -49,7 +53,14 @@ export function createExternalClient(baseUrl) {
       window.clearTimeout(timeoutId)
     }
 
-    if (!response.ok) throw new Error('External API returned an unsuccessful response.')
+    if (!response.ok) {
+      let message = 'External API returned an unsuccessful response.'
+      try {
+        const payload = await response.clone().json()
+        message = payload.error || payload.message || message
+      } catch {}
+      throw new Error(message)
+    }
     if (!/^application\/(?:[\w.+-]+\+)?json\b/i.test(response.headers.get('content-type') || '')) {
       throw new Error('External API must return JSON.')
     }
@@ -90,6 +101,14 @@ export function createExternalClient(baseUrl) {
     async listTasks() {
       const response = await request('tasks')
       return parseResponse(taskListResponseSchema, response.data)
+    },
+    async summarizeTask(taskId) {
+      const response = await request(`tasks/${encodeURIComponent(taskId)}/summarize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+      return parseResponse(summaryResponseSchema, response.data)
     },
     async createTask(input) {
       const validatedInput = taskSchema.parse(input)
