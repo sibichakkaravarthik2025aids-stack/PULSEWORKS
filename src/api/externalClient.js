@@ -1,8 +1,40 @@
 import { z } from 'zod'
 import { taskSchema } from '../taskSchema'
 
-const taskResponseSchema = taskSchema.extend({ id: z.number().int().positive() }).strict()
-const taskListResponseSchema = z.array(taskResponseSchema).max(500)
+const backendTaskSchema = z.object({
+  _id: z.string().min(1),
+  title: z.string(),
+  description: z.string(),
+  priority: z.enum(['Low', 'Medium', 'High']),
+  status: z.enum(['Pending', 'In progress', 'Completed']),
+  dueDate: z.string().nullable().optional(),
+  createdAt: z.string().optional(),
+})
+const normalizedTaskSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1).max(100),
+  description: z.string().max(1000),
+  priority: z.enum(['Low', 'Medium', 'High']),
+  status: z.enum(['To do', 'In progress', 'Done']),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+}).strict()
+const taskListResponseSchema = z.array(backendTaskSchema).max(500)
+const activitySchema = z.object({
+  id: z.string(),
+  type: z.enum(['task.created', 'task.updated', 'task.completed', 'task.deleted']),
+  actor: z.object({ id: z.string(), name: z.string() }),
+  taskId: z.string(),
+  taskTitle: z.string(),
+  createdAt: z.string(),
+}).strict()
+const chatMessageSchema = z.object({
+  id: z.string(),
+  sender: z.object({ id: z.string(), name: z.string() }),
+  message: z.string(),
+  createdAt: z.string(),
+}).strict()
+const activityListSchema = z.array(activitySchema).max(100)
+const chatMessageListSchema = z.array(chatMessageSchema).max(100)
 const summaryResponseSchema = z.object({
   summary: z.string().trim().min(1).max(500),
   taskId: z.string().optional(),
@@ -30,6 +62,20 @@ function parseResponse(schema, payload) {
   const result = schema.safeParse(payload)
   if (!result.success) throw new Error('External API returned data in an unsupported format.')
   return result.data
+}
+
+function normalizeTask(task) {
+  const parsed = backendTaskSchema.parse(task)
+  const status = parsed.status === 'Pending' ? 'To do' : parsed.status === 'Completed' ? 'Done' : parsed.status
+  const date = parsed.dueDate || parsed.createdAt || new Date().toISOString()
+  return normalizedTaskSchema.parse({
+    id: parsed._id,
+    title: parsed.title,
+    description: parsed.description,
+    priority: parsed.priority,
+    status,
+    dueDate: date.slice(0, 10),
+  })
 }
 
 export function createExternalClient(baseUrl) {
@@ -100,7 +146,7 @@ export function createExternalClient(baseUrl) {
     },
     async listTasks() {
       const response = await request('tasks')
-      return parseResponse(taskListResponseSchema, response.data)
+      return parseResponse(taskListResponseSchema, response.data).map(normalizeTask)
     },
     async summarizeTask(taskId) {
       const response = await request(`tasks/${encodeURIComponent(taskId)}/summarize`, {
@@ -115,9 +161,24 @@ export function createExternalClient(baseUrl) {
       const response = await request('tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(validatedInput),
+        body: JSON.stringify({
+          ...validatedInput,
+          status: validatedInput.status === 'To do' ? 'Pending' : validatedInput.status === 'Done' ? 'Completed' : validatedInput.status,
+        }),
       })
-      return parseResponse(taskResponseSchema, response.data)
+      return normalizeTask(response.data)
+    },
+    async listActivity() {
+      const response = await request('activity?limit=50')
+      return parseResponse(activityListSchema, response.data)
+    },
+    async listChatMessages() {
+      const response = await request('chat/messages?limit=50')
+      return parseResponse(chatMessageListSchema, response.data)
+    },
+    async connectRealtime() {
+      const { io } = await import('socket.io-client')
+      return io(endpoint.origin, { withCredentials: true })
     },
     async resetTasks() {
       throw new Error('Reset is only available in demo mode.')

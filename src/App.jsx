@@ -23,6 +23,7 @@ import {
   webLightTheme,
 } from '@fluentui/react-components'
 import {
+  AlertRegular,
   AddRegular,
   CalendarRegular,
   ChartMultipleRegular,
@@ -38,6 +39,7 @@ import {
   TimerRegular,
 } from '@fluentui/react-icons'
 import { api } from './api'
+import LiveWorkspace from './LiveWorkspace'
 import { getPreviewState, setPreviewState } from './api/previewState'
 import { taskSchema } from './taskSchema'
 import './App.css'
@@ -52,12 +54,13 @@ const navItems = [
   { icon: <GridRegular />, label: 'Overview', route: 'overview' },
   { icon: <CheckmarkRegular />, label: 'My tasks', route: 'tasks' },
   { icon: <ChartMultipleRegular />, label: 'Analytics', route: 'analytics' },
+  { icon: <AlertRegular />, label: 'Activity & chat', route: 'activity' },
   { icon: <SettingsRegular />, label: 'Settings', route: 'settings' },
 ]
 
 function getViewFromHash() {
   const route = window.location.hash.replace('#', '')
-  return ['overview', 'tasks', 'analytics', 'settings'].includes(route) ? route : 'overview'
+  return ['overview', 'tasks', 'analytics', 'activity', 'settings'].includes(route) ? route : 'overview'
 }
 
 function formatDate(value) {
@@ -123,6 +126,7 @@ function App() {
   const [form, setForm] = useState({ title: '', description: '', status: 'To do', priority: 'Medium', dueDate: '' })
   const [errors, setErrors] = useState({})
   const [notice, setNotice] = useState('')
+  const [unreadActivity, setUnreadActivity] = useState(0)
   const [activeView, setActiveView] = useState(getViewFromHash)
   const titleRef = useRef(null)
   async function loadTasks() {
@@ -297,6 +301,7 @@ function App() {
           <a className={activeView === 'overview' ? 'topnav__active' : ''} href="#overview">Dashboard</a>
           <a className={activeView === 'tasks' ? 'topnav__active' : ''} href="#tasks">Tasks</a>
           <a className={activeView === 'analytics' ? 'topnav__active' : ''} href="#analytics">Analytics</a>
+          {api.mode === 'external' && <a className={activeView === 'activity' ? 'topnav__active' : ''} href="#activity">Activity</a>}
         </nav>
         <div className="topbar__actions">
           <label className="search">
@@ -304,6 +309,7 @@ function App() {
             <span className="sr-only">Search tasks</span>
             <input type="search" placeholder="Search" />
           </label>
+          {api.mode === 'external' && <Button className="notification-button" icon={<AlertRegular />} appearance="subtle" aria-label={unreadActivity ? `${unreadActivity} unread activity notifications` : 'Activity notifications'} onClick={() => { window.location.hash = '#activity' }}>{unreadActivity > 0 && <span>{unreadActivity > 99 ? '99+' : unreadActivity}</span>}</Button>}
           <Button icon={<SettingsRegular />} appearance="subtle" aria-label="Settings" onClick={() => { window.location.hash = '#settings' }} />
           <Menu>
             <MenuTrigger disableButtonEnhancement>
@@ -333,7 +339,7 @@ function App() {
           <span className="workspace__chevron">⌄</span>
         </div>
         <nav>
-          {navItems.map((item) => (
+          {navItems.filter((item) => item.route !== 'activity' || api.mode === 'external').map((item) => (
             <a
               className={`sidebar-link ${activeView === item.route ? 'sidebar-link--active' : ''}`}
               href={`#${item.route}`}
@@ -476,6 +482,15 @@ function App() {
               </Card>
             </div>
           </section>
+        )}
+
+        {api.mode === 'external' && currentUser && (
+          <LiveWorkspace
+            api={api}
+            currentUser={currentUser}
+            isVisible={activeView === 'activity'}
+            onUnreadChange={setUnreadActivity}
+          />
         )}
       </main>
 

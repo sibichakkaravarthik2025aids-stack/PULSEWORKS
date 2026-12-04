@@ -21,8 +21,11 @@ const taskSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['Pending', 'Completed'],
+      enum: ['Pending', 'In progress', 'Completed'],
       default: 'Pending',
+    },
+    dueDate: {
+      type: Date,
     },
     user: {
       type: mongoose.Schema.Types.ObjectId,

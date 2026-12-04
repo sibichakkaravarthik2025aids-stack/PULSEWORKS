@@ -7,16 +7,17 @@ Currently, two official plugins are available:
 - [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
 - [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
 
-## React Compiler
+# PulseWorks
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+PulseWorks is a React/Vite task workspace with local demo mode and an Express/MongoDB backend. Authenticated users get persistent tasks, live task activity notifications, and shared workspace chat over Socket.IO.
 
-## Expanding the Oxlint configuration
+## Local setup
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+1. Start MongoDB and configure `services/pulseworks-backend/.env` from `.env.example`. Set a long random `JWT_SECRET` and set `FRONTEND_URL` to the exact origin printed by Vite (currently `http://127.0.0.1:5174`).
+2. Install and start the backend from `services/pulseworks-backend` with `npm install` and `npm run dev`.
+3. In the root `.env`, set `VITE_DEMO_MODE=false` and `VITE_TASKS_API_URL=http://localhost:5000/api/`.
+4. Install and start the frontend from the repository root with `npm install` and `npm run dev`.
 
-## Task API
+The first registered account is an admin; subsequent accounts are members. The HTTP-only auth cookie is shared by API requests and Socket.IO. Activity is scoped to the task owner except for admins; chat is shared by authenticated users. Production deployments must use HTTPS and set the backend `FRONTEND_URL` to the exact frontend origin.
 
-The app uses local demo data by default. To use an external tasks API, set `VITE_DEMO_MODE=false` and configure `VITE_TASKS_API_URL` to an HTTPS base URL. Plain HTTP is accepted only for localhost during development. Vite exposes `VITE_*` values to the browser, so do not put API keys or other secrets in them.
-
-The API must support `GET /tasks` returning an array of tasks and `POST /tasks` accepting a task object and returning the created task. Each task must contain a positive integer `id`, a `title`, `description`, `status` (`To do`, `In progress`, or `Done`), `priority` (`Low`, `Medium`, or `High`), and `dueDate` in `YYYY-MM-DD` format. Responses are validated; cookies are omitted, redirects are rejected, and requests time out after 10 seconds. Reset demo data is unavailable when using the external API.
+Keep credentials in backend environment variables. Vite `VITE_*` values are public and must not contain secrets. Local demo mode remains enabled by default and does not connect to realtime services.

@@ -2,6 +2,7 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
+const { createServer } = require('node:http');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const express = require('express');
@@ -15,6 +16,9 @@ const notFound = require('./middleware/notFound');
 const authRoutes = require('./routes/authRoutes');
 const taskRoutes = require('./routes/taskRoutes');
 const userRoutes = require('./routes/userRoutes');const aiRoutes = require('./routes/aiRoutes')
+const activityRoutes = require('./routes/activityRoutes')
+const chatRoutes = require('./routes/chatRoutes')
+const { attachRealtime } = require('./utils/realtime')
 const frontendUrl = process.env.FRONTEND_URL;
 
 if (!frontendUrl) {
@@ -61,6 +65,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/activity', activityRoutes);
+app.use('/api/chat', chatRoutes);
 
 // Welcome route
 app.get('/', (req, res) => {
@@ -82,8 +88,11 @@ async function startServer() {
     await connectDB();
 
     const port = Number(process.env.PORT) || 5000;
+    const server = createServer(app);
+    const io = attachRealtime(server, frontendOrigin);
+    app.set('io', io);
 
-    app.listen(port, () => {
+    server.listen(port, () => {
       console.log('-----------------------------------');
       console.log('PulseWorks Backend Started!');
       console.log(`Server URL: http://localhost:${port}`);

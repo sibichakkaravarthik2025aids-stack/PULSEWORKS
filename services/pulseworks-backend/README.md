@@ -1,5 +1,13 @@
 # PulseWorks backend
 
+## Authenticated realtime workspace
+
+Set `MONGO_URI`, `FRONTEND_URL`, and `JWT_SECRET` in the backend environment, then run `npm install` and `npm run dev` from this directory. `FRONTEND_URL` must exactly match the browser origin. For local development, set `VITE_DEMO_MODE=false` and `VITE_TASKS_API_URL=http://localhost:5000/api/` in the frontend environment.
+
+Login and registration set an HTTP-only JWT cookie. Activity (`GET /api/activity`) and chat history (`GET /api/chat/messages`) require that cookie. Socket.IO uses the same cookie and checks the configured browser origin; unauthenticated sockets are rejected. Activity is persisted and scoped to the task owner, with admins seeing all activity. Authenticated users share the persisted workspace chat. Messages are limited to 1000 characters and 20 per socket per minute. In production, serve both apps over HTTPS so cross-origin authentication cookies can use `SameSite=None; Secure`.
+
+Task records may include `dueDate` as a calendar date, and statuses are `Pending`, `In progress`, or `Completed`.
+
 ## Task image attachments
 
 Configure `MONGO_URI`, `FRONTEND_URL`, and the three Cloudinary settings from `.env.example` in the backend environment. Cloudinary credentials must remain server-side.

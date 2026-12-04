@@ -36,30 +36,30 @@ function signAuthToken(user) {
 }
 
 function setAuthCookie(res, token) {
+  const secure = process.env.NODE_ENV === 'production'
   res.cookie('pulseworks_auth', token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    secure,
+    sameSite: secure ? 'none' : 'lax',
     maxAge: 8 * 60 * 60 * 1000,
   })
 }
 
 function clearAuthCookie(res) {
+  const secure = process.env.NODE_ENV === 'production'
   res.clearCookie('pulseworks_auth', {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    secure,
+    sameSite: secure ? 'none' : 'lax',
   })
 }
 
-const requireAuth = asyncHandler(async (req, res, next) => {
-  const token = req.cookies?.pulseworks_auth
-  if (!token) throw unauthorized()
+function verifyAuthToken(token) {
+  if (typeof token !== 'string' || !token) throw unauthorized()
 
   const { secret, issuer, audience } = getJwtConfig()
-  let payload
   try {
-    payload = jwt.verify(token, secret, {
+    return jwt.verify(token, secret, {
       algorithms: ['HS256'],
       issuer,
       audience,
@@ -67,6 +67,13 @@ const requireAuth = asyncHandler(async (req, res, next) => {
   } catch {
     throw unauthorized('Your session is invalid or has expired.')
   }
+}
+
+const requireAuth = asyncHandler(async (req, res, next) => {
+  const token = req.cookies?.pulseworks_auth
+  if (!token) throw unauthorized()
+
+  const payload = verifyAuthToken(token)
 
   const user = await User.findById(payload.sub)
   if (!user) throw unauthorized('Your session is invalid.')
@@ -93,4 +100,5 @@ module.exports = {
   setAuthCookie,
   signAuthToken,
   unauthorized,
+  verifyAuthToken,
 }

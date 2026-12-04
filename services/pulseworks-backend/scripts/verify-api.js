@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const { createServer } = require('node:http')
 const path = require('node:path')
 
 const backendDirectory = path.join(__dirname, '..')
@@ -7,14 +8,26 @@ const bcrypt = require(path.join(backendDirectory, 'node_modules', 'bcryptjs'))
 const app = require(path.join(backendDirectory, 'server.js'))
 const User = require(path.join(backendDirectory, 'models', 'User.js'))
 const Task = require(path.join(backendDirectory, 'models', 'Task.js'))
+const Activity = require(path.join(backendDirectory, 'models', 'Activity.js'))
+const ChatMessage = require(path.join(backendDirectory, 'models', 'ChatMessage.js'))
 const errorMiddleware = require(path.join(backendDirectory, 'middleware', 'errorMiddleware.js'))
 const cloudinary = require(path.join(backendDirectory, 'node_modules', 'cloudinary')).v2
+const { io: connectSocket } = require(path.join(backendDirectory, 'node_modules', 'socket.io-client'))
+const { attachRealtime } = require(path.join(backendDirectory, 'utils', 'realtime.js'))
+const frontendOrigin = new URL(process.env.FRONTEND_URL).origin
 const mongoUri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/pulseworks'
 const email = `pulseworks-verify-${process.pid}-${Date.now()}@example.test`
+const adminEmail = `pulseworks-admin-${process.pid}-${Date.now()}@example.test`
 const passed = []
 let server
+let socketServer
+let realtimeSocket
+let authCookie
 let userId
+let adminId
 let taskId
+let activityTaskId
+let chatMessageId
 
 async function verify(label, test) {
   await test()
@@ -29,6 +42,9 @@ async function request(baseUrl, route, options = {}) {
   }
   if (options.origin) {
     headers.Origin = options.origin
+  }
+  if (options.authenticated !== false && authCookie) {
+    headers.Cookie = authCookie
   }
 
   const response = await fetch(`${baseUrl}${route}`, {
@@ -45,7 +61,8 @@ async function uploadRequest(baseUrl, route, file) {
   if (file) {
     form.append('image', new Blob([file.buffer], { type: file.type }), file.name)
   }
-  const response = await fetch(`${baseUrl}${route}`, { method: 'POST', body: form })
+  const headers = authCookie ? { Cookie: authCookie } : {}
+  const response = await fetch(`${baseUrl}${route}`, { method: 'POST', headers, body: form })
   return { response, payload: await response.json() }
 }
 
@@ -67,12 +84,74 @@ function captureErrorResponse(error) {
 
 async function run() {
   await mongoose.connect(mongoUri)
-  await Promise.all([User.init(), Task.init()])
+  await Promise.all([User.init(), Task.init(), Activity.init(), ChatMessage.init()])
   server = await new Promise((resolve, reject) => {
-    const listener = app.listen(0, () => resolve(listener))
+    const listener = createServer(app)
     listener.once('error', reject)
+    socketServer = attachRealtime(listener, frontendOrigin)
+    app.set('io', socketServer)
+    listener.listen(0, () => resolve(listener))
   })
   const baseUrl = `http://127.0.0.1:${server.address().port}`
+
+  await verify('admin login, protected history, and authenticated realtime chat', async () => {
+    const admin = await User.create({ name: 'Verification Admin', email: adminEmail, password: 'admin-pass-123', role: 'admin' })
+    adminId = admin._id.toString()
+
+    let result = await request(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: adminEmail, password: 'admin-pass-123' },
+    })
+    assert.equal(result.response.status, 200)
+    authCookie = result.response.headers.get('set-cookie')?.split(';', 1)[0]
+    assert.match(authCookie || '', /^pulseworks_auth=/)
+
+    result = await request(baseUrl, '/api/auth/me')
+    assert.equal(result.response.status, 200)
+    assert.equal(result.payload.data._id, adminId)
+
+    const deniedActivity = await request(baseUrl, '/api/activity', { authenticated: false })
+    const deniedChat = await request(baseUrl, '/api/chat/messages', { authenticated: false })
+    assert.equal(deniedActivity.response.status, 401)
+    assert.equal(deniedChat.response.status, 401)
+
+    const rejectedSocket = connectSocket(baseUrl, {
+      forceNew: true,
+      reconnection: false,
+      transports: ['websocket'],
+      extraHeaders: { Origin: 'https://untrusted.example', Cookie: authCookie },
+    })
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Untrusted socket origin was not rejected.')), 5000)
+      rejectedSocket.once('connect_error', () => { clearTimeout(timeout); resolve() })
+      rejectedSocket.once('connect', () => { clearTimeout(timeout); reject(new Error('Untrusted socket origin was accepted.')) })
+    })
+    rejectedSocket.close()
+
+    realtimeSocket = connectSocket(baseUrl, {
+      forceNew: true,
+      reconnection: false,
+      transports: ['websocket'],
+      extraHeaders: { Origin: frontendOrigin, Cookie: authCookie },
+    })
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Authenticated socket connection timed out.')), 5000)
+      realtimeSocket.once('connect', () => { clearTimeout(timeout); resolve() })
+      realtimeSocket.once('connect_error', (error) => { clearTimeout(timeout); reject(error) })
+    })
+
+    const incomingMessage = new Promise((resolve) => realtimeSocket.once('chat:new', resolve))
+    const acknowledgement = await new Promise((resolve) => {
+      realtimeSocket.emit('chat:send', { message: 'Realtime verification message' }, resolve)
+    })
+    assert.equal(acknowledgement.ok, true)
+    const received = await incomingMessage
+    chatMessageId = received.id
+    assert.equal(received.message, 'Realtime verification message')
+
+    result = await request(baseUrl, '/api/chat/messages')
+    assert.ok(result.payload.data.some((message) => message.id === chatMessageId))
+  })
 
   await verify('Helmet headers and x-powered-by removal', async () => {
     const { response } = await request(baseUrl, '/api/users')
@@ -83,10 +162,10 @@ async function run() {
   })
 
   await verify('restricted CORS and no-Origin requests', async () => {
-    const allowed = await request(baseUrl, '/api/users', { origin: 'http://localhost:5173' })
+    const allowed = await request(baseUrl, '/api/users', { origin: frontendOrigin })
     const denied = await request(baseUrl, '/api/users', { origin: 'https://untrusted.example' })
     const serverSide = await request(baseUrl, '/api/users')
-    assert.equal(allowed.response.headers.get('access-control-allow-origin'), 'http://localhost:5173')
+    assert.equal(allowed.response.headers.get('access-control-allow-origin'), frontendOrigin)
     assert.equal(denied.response.headers.get('access-control-allow-origin'), null)
     assert.equal(serverSide.response.status, 200)
   })
@@ -202,6 +281,7 @@ async function run() {
   })
 
   await verify('task create, list, and read-by-id', async () => {
+    const activityEvent = new Promise((resolve) => realtimeSocket.once('activity:new', resolve))
     const created = await request(baseUrl, '/api/tasks', {
       method: 'POST',
       body: {
@@ -209,6 +289,7 @@ async function run() {
         description: 'Temporary API verification task',
         priority: 'High',
         status: 'Pending',
+        dueDate: '2026-12-05',
         user: userId,
       },
     })
@@ -216,6 +297,13 @@ async function run() {
     assert.equal(created.payload.data.title, 'Verify task')
     assert.equal(created.payload.data.user, userId)
     taskId = created.payload.data._id
+    activityTaskId = taskId
+
+    const emittedActivity = await activityEvent
+    assert.equal(emittedActivity.type, 'task.created')
+    assert.equal(emittedActivity.taskId, taskId)
+    const activityHistory = await request(baseUrl, '/api/activity')
+    assert.ok(activityHistory.payload.data.some((activity) => activity.id === emittedActivity.id))
 
     await mongoose.disconnect()
     await mongoose.connect(mongoUri)
@@ -232,6 +320,11 @@ async function run() {
     let result = await request(baseUrl, '/api/tasks', {
       method: 'POST',
       body: { title: 'Invalid priority', user: userId, priority: 'Urgent' },
+    })
+    assert.equal(result.response.status, 400)
+    result = await request(baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: { title: 'Invalid date', user: userId, dueDate: '2026-02-31' },
     })
     assert.equal(result.response.status, 400)
     result = await request(baseUrl, '/api/tasks', {
@@ -356,8 +449,13 @@ run()
     if (mongoose.connection.readyState === 0) {
       await mongoose.connect(mongoUri).catch(() => {})
     }
+    if (activityTaskId) await Activity.deleteMany({ taskId: activityTaskId }).catch(() => {})
+    if (chatMessageId) await ChatMessage.deleteOne({ _id: chatMessageId }).catch(() => {})
     if (taskId) await Task.deleteOne({ _id: taskId }).catch(() => {})
     if (userId) await User.deleteOne({ _id: userId }).catch(() => {})
-    if (server) await new Promise((resolve) => server.close(resolve))
+    if (adminId) await User.deleteOne({ _id: adminId }).catch(() => {})
+    if (realtimeSocket) realtimeSocket.close()
+    if (socketServer) await new Promise((resolve) => socketServer.close(resolve))
+    else if (server) await new Promise((resolve) => server.close(resolve))
     await mongoose.disconnect().catch(() => {})
   })

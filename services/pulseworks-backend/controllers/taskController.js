@@ -3,6 +3,7 @@ const User = require('../models/User')
 const uploadImage = require('../config/cloudinary')
 const asyncHandler = require('../middleware/asyncHandler')
 const { forbidden } = require('../middleware/auth')
+const { recordTaskActivity } = require('../utils/activity')
 const {
   assertAllowedFields,
   badRequest,
@@ -11,10 +12,10 @@ const {
   validateObjectId,
 } = require('../utils/validation')
 
-const createFields = ['title', 'description', 'priority', 'status', 'user']
-const updateFields = ['title', 'description', 'priority', 'status']
+const createFields = ['title', 'description', 'priority', 'status', 'dueDate', 'user']
+const updateFields = ['title', 'description', 'priority', 'status', 'dueDate']
 const priorities = ['Low', 'Medium', 'High']
-const statuses = ['Pending', 'Completed']
+const statuses = ['Pending', 'In progress', 'Completed']
 
 function parseTaskFields(body, allowedFields, options = {}) {
   assertAllowedFields(body, allowedFields, options)
@@ -35,8 +36,16 @@ function parseTaskFields(body, allowedFields, options = {}) {
   if (Object.prototype.hasOwnProperty.call(body, 'status')) {
     updates.status = readString(body, 'status', { required: true })
     if (!statuses.includes(updates.status)) {
-      throw badRequest('Field "status" must be Pending or Completed.')
+      throw badRequest('Field "status" must be Pending, In progress, or Completed.')
     }
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'dueDate')) {
+    const dueDate = readString(body, 'dueDate', { required: true })
+    const parsedDate = new Date(`${dueDate}T00:00:00.000Z`)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== dueDate) {
+      throw badRequest('Field "dueDate" must be a valid YYYY-MM-DD date.')
+    }
+    updates.dueDate = parsedDate
   }
   if (Object.prototype.hasOwnProperty.call(body, 'user')) {
     updates.user = validateObjectId(body.user, 'user')
@@ -51,14 +60,15 @@ const createTask = asyncHandler(async (req, res) => {
   })
   if (req.user.role === 'member') {
     fields.user = req.user._id
-  } else {
-    if (!fields.user) throw badRequest('Field "user" is required.')
+  } else if (!fields.user) {
+    fields.user = req.user._id
   }
   if (!(await User.exists({ _id: fields.user }))) {
     throw notFound('Referenced user not found.')
   }
 
   const task = await Task.create(fields)
+  await recordTaskActivity(req, 'task.created', task).catch((error) => console.error('Unable to record task activity.', error))
   return res.status(201).json({ success: true, data: task })
 })
 
@@ -95,6 +105,11 @@ const updateTask = asyncHandler(async (req, res) => {
   if (!task) {
     throw notFound('Task not found.')
   }
+  await recordTaskActivity(
+    req,
+    task.status === 'Completed' && existingTask.status !== 'Completed' ? 'task.completed' : 'task.updated',
+    task,
+  ).catch((error) => console.error('Unable to record task activity.', error))
   return res.json({ success: true, data: task })
 })
 
@@ -114,6 +129,7 @@ const addTaskAttachment = asyncHandler(async (req, res) => {
   const attachmentUrl = await uploadImage(req.file.buffer)
   task.attachments.push(attachmentUrl)
   await task.save()
+  await recordTaskActivity(req, 'task.updated', task).catch((error) => console.error('Unable to record task activity.', error))
   return res.status(201).json({ success: true, data: task })
 })
 
@@ -128,6 +144,7 @@ const deleteTask = asyncHandler(async (req, res) => {
   if (!task) {
     throw notFound('Task not found.')
   }
+  await recordTaskActivity(req, 'task.deleted', existingTask).catch((error) => console.error('Unable to record task activity.', error))
   return res.status(204).end()
 })
 
