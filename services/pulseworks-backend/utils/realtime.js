@@ -6,14 +6,15 @@ const { verifyAuthToken } = require('../middleware/auth')
 
 const chatRoom = 'workspace:chat'
 
-function attachRealtime(server, origin) {
+function attachRealtime(server, origins) {
+  const allowedOrigins = Array.isArray(origins) ? origins : [origins]
   const io = new Server(server, {
-    cors: { origin, credentials: true },
+    cors: { origin: allowedOrigins, credentials: true },
   })
 
   io.use(async (socket, next) => {
     try {
-      if (socket.handshake.headers.origin !== origin) {
+      if (!allowedOrigins.includes(socket.handshake.headers.origin)) {
         return next(new Error('Authentication required.'))
       }
       const cookies = parse(socket.handshake.headers.cookie || '')

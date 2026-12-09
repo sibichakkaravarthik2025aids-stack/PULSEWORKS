@@ -1,15 +1,18 @@
 const Activity = require('../models/Activity')
+const User = require('../models/User')
 
 async function recordTaskActivity(req, type, task) {
-  const recipientId = task.user?._id || task.user
-  const activity = await Activity.create({
+  const users = await User.find({}, { _id: 1 }).lean()
+  const recipients = users.map((user) => user._id)
+  const activities = await Activity.create(recipients.map((recipient) => ({
     type,
     actor: req.user._id,
     actorName: req.user.name,
-    recipient: recipientId,
+    recipient,
     taskId: task._id,
     taskTitle: task.title,
-  })
+  })))
+  const activity = Array.isArray(activities) ? activities[0] : activities
   const payload = {
     id: activity._id.toString(),
     type: activity.type,
@@ -20,9 +23,7 @@ async function recordTaskActivity(req, type, task) {
   }
   const io = req.app.get('io')
   if (io) {
-    io.to(`user:${recipientId.toString()}`)
-      .to('workspace:admins')
-      .emit('activity:new', payload)
+    io.to('workspace:chat').emit('activity:new', payload)
   }
   return activity
 }

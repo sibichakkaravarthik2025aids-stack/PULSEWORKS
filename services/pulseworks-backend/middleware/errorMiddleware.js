@@ -39,9 +39,26 @@ function errorMiddleware(error, req, res, next) {
     console.error(error)
   }
 
+  const code = error.code && typeof error.code === 'string'
+    ? error.code
+    : statusCode >= 500
+      ? 'INTERNAL_ERROR'
+      : statusCode === 401
+        ? 'UNAUTHORIZED'
+        : statusCode === 404
+          ? 'NOT_FOUND'
+          : statusCode === 409
+            ? 'CONFLICT'
+            : statusCode === 422
+              ? 'VALIDATION_ERROR'
+              : 'BAD_REQUEST'
+
   return res.status(statusCode).json({
     success: false,
-    message,
+    error: {
+      code,
+      message,
+    },
   })
 }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { connectRealtime } from './realtime'
 import { taskSchema } from '../taskSchema'
 
 const backendTaskSchema = z.object({
@@ -64,7 +65,7 @@ function parseResponse(schema, payload) {
   return result.data
 }
 
-function normalizeTask(task) {
+export function normalizeExternalTask(task) {
   const parsed = backendTaskSchema.parse(task)
   const status = parsed.status === 'Pending' ? 'To do' : parsed.status === 'Completed' ? 'Done' : parsed.status
   const date = parsed.dueDate || parsed.createdAt || new Date().toISOString()
@@ -94,7 +95,7 @@ export function createExternalClient(baseUrl) {
         signal: controller.signal,
       })
     } catch {
-      throw new Error('External API request failed or timed out.')
+      throw new Error(`Cannot reach the PulseWorks backend at ${endpoint.origin}. Start the backend and check VITE_TASKS_API_URL.`)
     } finally {
       window.clearTimeout(timeoutId)
     }
@@ -103,10 +104,11 @@ export function createExternalClient(baseUrl) {
       let message = 'External API returned an unsuccessful response.'
       try {
         const payload = await response.clone().json()
-        message = payload.error || payload.message || message
+        message = payload.error?.message || payload.error || payload.message || message
       } catch {}
       throw new Error(message)
     }
+    if (response.status === 204) return null
     if (!/^application\/(?:[\w.+-]+\+)?json\b/i.test(response.headers.get('content-type') || '')) {
       throw new Error('External API must return JSON.')
     }
@@ -146,7 +148,11 @@ export function createExternalClient(baseUrl) {
     },
     async listTasks() {
       const response = await request('tasks')
-      return parseResponse(taskListResponseSchema, response.data).map(normalizeTask)
+      return parseResponse(taskListResponseSchema, response.data).map(normalizeExternalTask)
+    },
+    async deleteTask(taskId) {
+      await request(`tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' })
+      return { success: true }
     },
     async summarizeTask(taskId) {
       const response = await request(`tasks/${encodeURIComponent(taskId)}/summarize`, {
@@ -166,19 +172,26 @@ export function createExternalClient(baseUrl) {
           status: validatedInput.status === 'To do' ? 'Pending' : validatedInput.status === 'Done' ? 'Completed' : validatedInput.status,
         }),
       })
-      return normalizeTask(response.data)
+      return normalizeExternalTask(response.data)
     },
     async listActivity() {
       const response = await request('activity?limit=50')
       return parseResponse(activityListSchema, response.data)
     },
     async listChatMessages() {
-      const response = await request('chat/messages?limit=50')
+      const response = await request('chat?limit=50')
       return parseResponse(chatMessageListSchema, response.data)
     },
+    async sendChatMessage(content) {
+      const response = await request('chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      })
+      return parseResponse(chatMessageSchema, response.data)
+    },
     async connectRealtime() {
-      const { io } = await import('socket.io-client')
-      return io(endpoint.origin, { withCredentials: true })
+      return connectRealtime(import.meta.env.VITE_TASKS_API_URL || '')
     },
     async resetTasks() {
       throw new Error('Reset is only available in demo mode.')

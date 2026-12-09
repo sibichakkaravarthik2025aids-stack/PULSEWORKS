@@ -48,12 +48,13 @@ const navItems = [
   { icon: <GridRegular />, label: 'Overview', route: 'overview' },
   { icon: <CheckmarkRegular />, label: 'My tasks', route: 'tasks' },
   { icon: <PersonRegular />, label: 'Team', route: 'team' },
+  { icon: <MailRegular />, label: 'Chat', route: 'chat' },
   { icon: <MailRegular />, label: 'Reports', route: 'reports' },
 ]
 
 function getViewFromHash() {
   const route = window.location.hash.replace('#', '')
-  return ['overview', 'tasks', 'team', 'reports'].includes(route) ? route : 'overview'
+  return ['overview', 'tasks', 'team', 'chat', 'reports'].includes(route) ? route : 'overview'
 }
 
 function formatDate(value) {
@@ -115,6 +116,10 @@ function App() {
   const [errors, setErrors] = useState({})
   const [notice, setNotice] = useState('')
   const [activeView, setActiveView] = useState(getViewFromHash)
+  const [messages, setMessages] = useState([])
+  const [chatText, setChatText] = useState('')
+  const [chatLoading, setChatLoading] = useState(false)
+  const [chatError, setChatError] = useState('')
   const titleRef = useRef(null)
   async function loadTasks() {
     setLoadError('')
@@ -147,6 +152,21 @@ function App() {
     })
     return () => { cancelled = true }
   }, [previewState])
+
+  useEffect(() => {
+    if (activeView !== 'chat') return
+    let cancelled = false
+    setChatLoading(true)
+    setChatError('')
+    api.listMessages().then((result) => {
+      if (!cancelled) setMessages(result || [])
+    }).catch((error) => {
+      if (!cancelled) setChatError(error.message || 'Chat could not be loaded.')
+    }).finally(() => {
+      if (!cancelled) setChatLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [activeView, previewState])
 
   useEffect(() => {
     const syncView = () => setActiveView(getViewFromHash())
@@ -355,6 +375,44 @@ function App() {
                 </Card>
               ))}
             </div>
+          </section>
+        )}
+
+        {activeView === 'chat' && (
+          <section className="workspace-page chat-page">
+            <div className="page-heading">
+              <div><p className="eyebrow">WORKSPACE</p><Title1 as="h1">Team chat</Title1><p>Persistent conversation for the PulseWorks workspace.</p></div>
+            </div>
+            {chatLoading ? (
+              <Card appearance="outline" className="chat-list"><Skeleton><SkeletonItem size={32} /><SkeletonItem size={32} /><SkeletonItem size={32} /></Skeleton></Card>
+            ) : chatError ? (
+              <MessageBar intent="error"><MessageBarBody>{chatError}</MessageBarBody><Button appearance="secondary" onClick={() => setActiveView('chat')}>Retry</Button></MessageBar>
+            ) : messages.length ? (
+              <Card appearance="outline" className="chat-list">
+                {messages.map((message) => (
+                  <article className="chat-message" key={message.id}>
+                    <Avatar name={message.sender.name} initials={message.sender.name.split(' ').map((part) => part[0]).join('')} size={32} />
+                    <div><strong>{message.sender.name}</strong><time>{new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time><p>{message.message}</p></div>
+                  </article>
+                ))}
+              </Card>
+            ) : (
+              <Card className="empty-state" appearance="outline"><MailRegular /><h3>No messages yet</h3><p>Start the workspace conversation.</p></Card>
+            )}
+            <form className="chat-compose" onSubmit={async (event) => {
+              event.preventDefault()
+              if (!chatText.trim()) return
+              try {
+                const message = await api.sendMessage(chatText.trim())
+                setMessages((current) => [...current, message])
+                setChatText('')
+              } catch (error) {
+                setChatError(error.message || 'Message could not be sent.')
+              }
+            }}>
+              <Field label="Message"><Textarea id="chat-message" value={chatText} onChange={(event) => setChatText(event.target.value)} rows={3} /></Field>
+              <Button appearance="primary" type="submit" disabled={!chatText.trim()}>Send message</Button>
+            </form>
           </section>
         )}
 

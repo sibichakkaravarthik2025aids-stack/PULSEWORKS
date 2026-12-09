@@ -33,6 +33,13 @@ export const mockClient = {
     tasks = [task, ...tasks]
     return task
   },
+  async deleteTask(taskId) {
+    await delay()
+    const exists = tasks.some((task) => String(task.id) === String(taskId))
+    if (!exists) throw new Error('Task not found.')
+    tasks = tasks.filter((task) => String(task.id) !== String(taskId))
+    return { success: true }
+  },
   async summarizeTask(taskId) {
     await delay()
     const task = tasks.find((item) => String(item.id) === String(taskId))

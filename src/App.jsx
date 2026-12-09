@@ -40,7 +40,9 @@ import {
 } from '@fluentui/react-icons'
 import { api } from './api'
 import LiveWorkspace from './LiveWorkspace'
+import { normalizeExternalTask } from './api/externalClient'
 import { getPreviewState, setPreviewState } from './api/previewState'
+import { disconnectRealtime } from './api/realtime'
 import { taskSchema } from './taskSchema'
 import './App.css'
 
@@ -54,7 +56,7 @@ const navItems = [
   { icon: <GridRegular />, label: 'Overview', route: 'overview' },
   { icon: <CheckmarkRegular />, label: 'My tasks', route: 'tasks' },
   { icon: <ChartMultipleRegular />, label: 'Analytics', route: 'analytics' },
-  { icon: <AlertRegular />, label: 'Activity & chat', route: 'activity' },
+  { icon: <AlertRegular />, label: 'Recent activities', route: 'activity' },
   { icon: <SettingsRegular />, label: 'Settings', route: 'settings' },
 ]
 
@@ -67,7 +69,7 @@ function formatDate(value) {
   return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(`${value}T12:00:00`))
 }
 
-function TaskCard({ task }) {
+function TaskCard({ task, onDelete }) {
   const [summary, setSummary] = useState('')
   const [summaryLoading, setSummaryLoading] = useState(false)
   const [summaryError, setSummaryError] = useState('')
@@ -91,7 +93,16 @@ function TaskCard({ task }) {
         <Badge appearance="tint" color={task.priority === 'High' ? 'danger' : task.priority === 'Medium' ? 'warning' : 'informative'}>
           {task.priority}
         </Badge>
-        <Button icon={<MoreHorizontalRegular />} appearance="subtle" aria-label={`More options for ${task.title}`} />
+        <Menu>
+          <MenuTrigger disableButtonEnhancement>
+            <Button icon={<MoreHorizontalRegular />} appearance="subtle" aria-label={`More options for ${task.title}`} />
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              <MenuItem onClick={() => onDelete?.(task)}>Delete task</MenuItem>
+            </MenuList>
+          </MenuPopover>
+        </Menu>
       </CardPreview>
       <CardHeader header={<Title1 as="h3">{task.title}</Title1>} />
       <p>{task.description}</p>
@@ -122,8 +133,9 @@ function App() {
   const [loadError, setLoadError] = useState(previewState === 'error' ? 'A simulated demo state error occurred.' : '')
   const [activeStatus, setActiveStatus] = useState('operational')
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
-  const [form, setForm] = useState({ title: '', description: '', status: 'To do', priority: 'Medium', dueDate: '' })
+  const [form, setForm] = useState({ title: '', description: '', status: 'To do', priority: 'Medium', dueDate: '', assigneeEmail: '' })
   const [errors, setErrors] = useState({})
   const [notice, setNotice] = useState('')
   const [unreadActivity, setUnreadActivity] = useState(0)
@@ -153,6 +165,7 @@ function App() {
       setAuthLoading(false)
       return
     }
+
     api.getCurrentUser()
       .then(setCurrentUser)
       .catch(() => setCurrentUser(null))
@@ -161,16 +174,95 @@ function App() {
 
   useEffect(() => {
     if (previewState === 'loading' || previewState === 'error') return
+    if (api.mode === 'external' && !currentUser) return
+
     let cancelled = false
+    setLoading(true)
+    setLoadError('')
     api.listTasks().then((result) => {
       if (!cancelled) setTasks(result || [])
-    }).catch(() => {
-      if (!cancelled) setLoadError(api.mode === 'demo' ? 'The demo task list could not be loaded.' : 'The task list could not be loaded. Check the API connection.')
+    }).catch((error) => {
+      if (!cancelled) setLoadError(api.mode === 'demo' ? 'The demo task list could not be loaded.' : error.message || 'The task list could not be loaded. Check the API connection.')
     }).finally(() => {
       if (!cancelled) setLoading(false)
     })
     return () => { cancelled = true }
-  }, [previewState])
+  }, [previewState, currentUser, api.mode])
+
+  useEffect(() => {
+    if (api.mode !== 'external' || !currentUser) return undefined
+
+    let socket
+    let active = true
+    api.connectRealtime().then((connection) => {
+      if (!active) {
+        connection.disconnect()
+        return
+      }
+      socket = connection
+      const mergeApiTasks = (incoming = []) => {
+        setTasks((current) => {
+          const byId = new Map([...current, ...incoming].map((task) => [task.id, task]))
+          return [...byId.values()].sort((left, right) => right.dueDate.localeCompare(left.dueDate))
+        })
+      }
+      const refreshTasks = () => {
+        api.listTasks().then(mergeApiTasks).catch((error) => {
+          setLoadError(error.message || 'The task list could not be updated.')
+        })
+      }
+      const reconcile = () => refreshTasks()
+      connection.on('connect', reconcile)
+      connection.on('activity:new', refreshTasks)
+      connection.on('task:new', (event) => {
+        if (!event?.task) return refreshTasks()
+        const incomingTask = normalizeExternalTask(event.task)
+        setTasks((current) => {
+          const byId = new Map([...current, incomingTask].map((task) => [task.id, task]))
+          return [...byId.values()].sort((left, right) => right.dueDate.localeCompare(left.dueDate))
+        })
+      })
+      connection.on('task:updated', (event) => {
+        if (!event?.task) return refreshTasks()
+        const incomingTask = normalizeExternalTask(event.task)
+        setTasks((current) => {
+          const byId = new Map([...current, incomingTask].map((task) => [task.id, task]))
+          return [...byId.values()].sort((left, right) => right.dueDate.localeCompare(left.dueDate))
+        })
+      })
+      connection.on('task:deleted', (event) => {
+        if (!event?.id) return refreshTasks()
+        setTasks((current) => current.filter((task) => task.id !== event.id))
+      })
+    }).catch(() => {})
+
+    return () => {
+      active = false
+      socket?.off('connect')
+      socket?.off('activity:new')
+      socket?.off('task:new')
+      socket?.off('task:updated')
+      socket?.off('task:deleted')
+    }
+  }, [api.mode, currentUser])
+
+  useEffect(() => {
+    if (!accountMenuOpen) return undefined
+    const closeAccountMenu = (event) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.account-menu')) {
+        setAccountMenuOpen(false)
+      }
+    }
+    const closeWithEscape = (event) => {
+      if (event.key === 'Escape') setAccountMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', closeAccountMenu)
+    document.addEventListener('keydown', closeWithEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeAccountMenu)
+      document.removeEventListener('keydown', closeWithEscape)
+    }
+  }, [accountMenuOpen])
 
   useEffect(() => {
     const syncView = () => setActiveView(getViewFromHash())
@@ -209,12 +301,18 @@ function App() {
     try {
       const task = await api.createTask(parsed.data)
       setTasks((current) => [task, ...current])
-      setForm({ title: '', description: '', status: 'To do', priority: 'Medium', dueDate: '' })
+      setForm({ title: '', description: '', status: 'To do', priority: 'Medium', dueDate: '', assigneeEmail: '' })
       setErrors({})
       setNotice(api.mode === 'demo' ? 'Task added to your local demo list' : 'Task added to your workspace')
       closeForm()
-    } catch {
-      setNotice(api.mode === 'demo' ? 'The demo task could not be added.' : 'The task could not be added. Check the API connection.')
+    } catch (error) {
+      const message = error?.message || ''
+      if (api.mode === 'external' && message.includes('No registered account')) {
+        setErrors((current) => ({ ...current, assigneeEmail: message }))
+        setNotice('')
+      } else {
+        setNotice(api.mode === 'demo' ? 'The demo task could not be added.' : message || 'The task could not be added. Check the API connection.')
+      }
     }
   }
 
@@ -222,10 +320,17 @@ function App() {
     event.preventDefault()
     setAuthError('')
     try {
-      const user = authMode === 'register'
-        ? await api.register(authForm)
-        : await api.login({ email: authForm.email, password: authForm.password })
+      const user = api.mode === 'demo'
+        ? {
+            name: authMode === 'register' ? authForm.name : authForm.email.split('@')[0],
+            email: authForm.email,
+            role: 'member',
+          }
+        : authMode === 'register'
+          ? await api.register(authForm)
+          : await api.login({ email: authForm.email, password: authForm.password })
       setCurrentUser(user)
+      setAuthForm((current) => ({ ...current, password: '' }))
     } catch (error) {
       setAuthError(error.message || 'Authentication failed.')
     }
@@ -233,10 +338,32 @@ function App() {
 
   async function handleLogout() {
     try {
-      await api.logout()
+      if (api.mode === 'external') await api.logout()
+    } catch (error) {
+      setNotice(error.message || 'You could not be logged out. Please try again.')
     } finally {
+      disconnectRealtime()
       setCurrentUser(null)
+      setAuthMode('login')
+      setAuthForm({ name: '', email: '', password: '' })
     }
+  }
+
+  async function handleDeleteTask(task) {
+    if (!window.confirm(`Delete "${task.title}"?`)) return
+    try {
+      await api.deleteTask(task.id)
+      setTasks((current) => current.filter((item) => item.id !== task.id))
+      setNotice('Task deleted')
+    } catch (error) {
+      setNotice(error.message || 'The task could not be deleted.')
+    }
+  }
+
+  function openSettings() {
+    setAccountMenuOpen(false)
+    setActiveView('settings')
+    window.location.hash = '#settings'
   }
 
   async function resetTasks() {
@@ -252,7 +379,7 @@ function App() {
     }
   }
 
-  if (api.mode === 'external' && authLoading) {
+  if (authLoading) {
     return (
       <FluentProvider theme={webLightTheme} className="app-shell">
         <main className="main"><Card appearance="outline" className="page-empty">Checking your session...</Card></main>
@@ -260,7 +387,7 @@ function App() {
     )
   }
 
-  if (api.mode === 'external' && !currentUser) {
+  if (!currentUser) {
     return (
       <FluentProvider theme={webLightTheme} className="app-shell">
         <main className="main">
@@ -301,7 +428,7 @@ function App() {
           <a className={activeView === 'overview' ? 'topnav__active' : ''} href="#overview">Dashboard</a>
           <a className={activeView === 'tasks' ? 'topnav__active' : ''} href="#tasks">Tasks</a>
           <a className={activeView === 'analytics' ? 'topnav__active' : ''} href="#analytics">Analytics</a>
-          {api.mode === 'external' && <a className={activeView === 'activity' ? 'topnav__active' : ''} href="#activity">Activity</a>}
+          <a className={activeView === 'activity' ? 'topnav__active' : ''} href="#activity">Recent activities</a>
         </nav>
         <div className="topbar__actions">
           <label className="search">
@@ -310,25 +437,38 @@ function App() {
             <input type="search" placeholder="Search" />
           </label>
           {api.mode === 'external' && <Button className="notification-button" icon={<AlertRegular />} appearance="subtle" aria-label={unreadActivity ? `${unreadActivity} unread activity notifications` : 'Activity notifications'} onClick={() => { window.location.hash = '#activity' }}>{unreadActivity > 0 && <span>{unreadActivity > 99 ? '99+' : unreadActivity}</span>}</Button>}
-          <Button icon={<SettingsRegular />} appearance="subtle" aria-label="Settings" onClick={() => { window.location.hash = '#settings' }} />
-          <Menu>
-            <MenuTrigger disableButtonEnhancement>
-              <Button appearance="subtle" className="profile-menu-trigger" aria-label="Open profile menu">
-                <Avatar name="Alex Morgan" initials="AM" color="brand" />
-              </Button>
-            </MenuTrigger>
-            <MenuPopover>
-              <MenuList>
-                <MenuItem disabled className="profile-menu__identity">
-                  <span><strong>{currentUser?.name || 'Alex Morgan'}</strong><small>{currentUser?.role || 'Member'}</small></span>
-                </MenuItem>
-                <MenuItem icon={<SettingsRegular />} onClick={() => { window.location.hash = '#settings' }}>
-                  Account settings
-                </MenuItem>
-                {api.mode === 'external' && <MenuItem onClick={handleLogout}>Logout</MenuItem>}
-              </MenuList>
-            </MenuPopover>
-          </Menu>
+          <Button icon={<SettingsRegular />} appearance="subtle" aria-label="Settings" onClick={openSettings} />
+          <div className="account-menu">
+            <button
+              type="button"
+              className="profile-menu-trigger"
+              aria-label="Open account menu"
+              aria-expanded={accountMenuOpen}
+              onClick={() => setAccountMenuOpen((open) => !open)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  setAccountMenuOpen((open) => !open)
+                }
+              }}
+            >
+              <Avatar name={currentUser?.name || 'Alex Morgan'} initials={currentUser?.name?.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() || 'AM'} color="brand" />
+            </button>
+            {accountMenuOpen && (
+              <div className="account-menu__popover" role="menu">
+                <div className="profile-menu__identity">
+                  <strong>{currentUser?.name || 'Alex Morgan'}</strong>
+                  <small>{currentUser?.role || 'Member'}</small>
+                </div>
+                <button type="button" role="menuitem" onClick={openSettings}>
+                  <SettingsRegular /> Account settings
+                </button>
+                <button type="button" role="menuitem" onClick={() => { setAccountMenuOpen(false); handleLogout() }}>
+                  Log out
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -339,7 +479,7 @@ function App() {
           <span className="workspace__chevron">⌄</span>
         </div>
         <nav>
-          {navItems.filter((item) => item.route !== 'activity' || api.mode === 'external').map((item) => (
+          {navItems.map((item) => (
             <a
               className={`sidebar-link ${activeView === item.route ? 'sidebar-link--active' : ''}`}
               href={`#${item.route}`}
@@ -351,10 +491,10 @@ function App() {
             </a>
           ))}
         </nav>
-        <div className="sidebar__footer">
-          <Avatar name="Alex Morgan" initials="AM" size={32} />
+        <button type="button" className="sidebar__footer profile-footer-button" onClick={openSettings} aria-label="Open profile settings">
+          <Avatar name={currentUser?.name || 'Alex Morgan'} initials={currentUser?.name?.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() || 'AM'} size={32} />
           <div><strong>{currentUser?.name || 'Alex Morgan'}</strong><small>{currentUser?.role || 'Member'}</small></div>
-        </div>
+        </button>
       </aside>
       {sidebarOpen && <button className="sidebar-backdrop" type="button" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
 
@@ -403,7 +543,7 @@ function App() {
           ) : loadError || previewState === 'error' ? (
             <MessageBar intent="error"><MessageBarBody>{loadError || 'A simulated demo state error occurred.'}</MessageBarBody><Button appearance="secondary" onClick={loadTasks}>Retry</Button></MessageBar>
           ) : tasks.length ? (
-            <div className="task-grid">{tasks.map((task) => <TaskCard key={task.id} task={task} />)}</div>
+            <div className="task-grid">{tasks.map((task) => <TaskCard key={task.id} task={task} onDelete={handleDeleteTask} />)}</div>
           ) : (
             <Card className="empty-state" appearance="outline"><HomeRegular /><h3>No tasks yet</h3><p>Create a task to add it to this local demo.</p><Button appearance="primary" onClick={openForm}>Create your first task</Button></Card>
           )}
@@ -426,7 +566,7 @@ function App() {
             ) : loadError ? (
               <MessageBar intent="error"><MessageBarBody>{loadError}</MessageBarBody><Button appearance="secondary" onClick={loadTasks}>Retry</Button></MessageBar>
             ) : tasks.length ? (
-              <div className="task-grid">{tasks.map((task) => <TaskCard key={task.id} task={task} />)}</div>
+              <div className="task-grid">{tasks.map((task) => <TaskCard key={task.id} task={task} onDelete={handleDeleteTask} />)}</div>
             ) : (
               <Card className="empty-state" appearance="outline"><CheckmarkRegular /><h3>No tasks yet</h3><p>Create a task to get started.</p><Button appearance="primary" onClick={openForm}>Create task</Button></Card>
             )}
@@ -484,10 +624,24 @@ function App() {
           </section>
         )}
 
+        {activeView === 'activity' && api.mode === 'demo' && (
+          <section className="workspace-page">
+            <div className="page-heading">
+              <div><p className="eyebrow">WORKSPACE</p><Title1 as="h1">Recent activities</Title1><p>Every task created in this workspace.</p></div>
+            </div>
+            {tasks.length ? (
+              <div className="task-grid">{tasks.map((task) => <TaskCard key={task.id} task={task} onDelete={handleDeleteTask} />)}</div>
+            ) : (
+              <Card appearance="outline" className="empty-state"><HomeRegular /><h3>No recent tasks</h3><p>Create a task and it will appear here.</p></Card>
+            )}
+          </section>
+        )}
+
         {api.mode === 'external' && currentUser && (
           <LiveWorkspace
             api={api}
             currentUser={currentUser}
+            tasks={tasks}
             isVisible={activeView === 'activity'}
             onUnreadChange={setUnreadActivity}
           />
@@ -522,6 +676,12 @@ function App() {
               <Field label="Due date" required validationState={errors.dueDate ? 'error' : 'none'} validationMessage={errors.dueDate}>
                 <Input id="dueDate" name="dueDate" type="date" value={form.dueDate} onChange={updateField} />
               </Field>
+
+              {api.mode === 'external' && (
+                <Field label="Assign to email" validationState={errors.assigneeEmail ? 'error' : 'none'} validationMessage={errors.assigneeEmail || 'Enter the registered person’s email'}>
+                  <Input id="assigneeEmail" name="assigneeEmail" type="email" value={form.assigneeEmail} onChange={updateField} placeholder="person@example.com" />
+                </Field>
+              )}
 
               <footer>
                 <Button appearance="secondary" type="button" onClick={closeForm}>Cancel</Button>

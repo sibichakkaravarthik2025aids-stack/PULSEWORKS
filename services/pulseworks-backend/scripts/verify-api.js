@@ -290,12 +290,13 @@ async function run() {
         priority: 'High',
         status: 'Pending',
         dueDate: '2026-12-05',
-        user: userId,
       },
     })
     assert.equal(created.response.status, 201)
     assert.equal(created.payload.data.title, 'Verify task')
-    assert.equal(created.payload.data.user, userId)
+    assert.equal(created.payload.data.creator, adminId)
+    assert.equal(created.payload.data.assignee, adminId)
+    assert.equal(created.payload.data.user, adminId)
     taskId = created.payload.data._id
     activityTaskId = taskId
 
@@ -316,6 +317,83 @@ async function run() {
     assert.equal(read.payload.data.status, 'Pending')
   })
 
+  await verify('cross-account workspace sharing and realtime delivery', async () => {
+    const adminCookie = authCookie
+    const assigneeEmail = `pulseworks-assignee-${process.pid}-${Date.now()}@example.test`
+    const unrelatedEmail = `pulseworks-unrelated-${process.pid}-${Date.now()}@example.test`
+    const assignee = await User.create({ name: 'Verification Assignee', email: assigneeEmail, password: 'assignee-pass-123', role: 'member' })
+    await User.create({ name: 'Verification Unrelated', email: unrelatedEmail, password: 'unrelated-pass-123', role: 'member' })
+
+    const assigneeLogin = await request(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: assigneeEmail, password: 'assignee-pass-123' },
+    })
+    assert.equal(assigneeLogin.response.status, 200)
+    const assigneeCookie = assigneeLogin.response.headers.get('set-cookie')?.split(';', 1)[0]
+
+    const assigneeSocket = connectSocket(baseUrl, {
+      forceNew: true,
+      reconnection: false,
+      transports: ['websocket'],
+      extraHeaders: { Origin: frontendOrigin, Cookie: assigneeCookie },
+    })
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Assignee socket connection timed out.')), 5000)
+      assigneeSocket.once('connect', () => { clearTimeout(timeout); resolve() })
+      assigneeSocket.once('connect_error', (error) => { clearTimeout(timeout); reject(error) })
+    })
+
+    authCookie = adminCookie
+
+    const incomingTask = new Promise((resolve) => assigneeSocket.once('task:new', resolve))
+    authCookie = adminCookie
+
+    const createdFromAdmin = await request(baseUrl, '/api/tasks', {
+      method: 'POST',
+      authenticated: true,
+      body: {
+        title: 'Assigned verification task',
+        description: 'Task assigned from account A to account B',
+        priority: 'High',
+        status: 'Pending',
+        dueDate: '2026-12-08',
+        assigneeEmail,
+      },
+    })
+
+    const receivedTask = await incomingTask
+    assert.equal(receivedTask.id, createdFromAdmin.payload.data._id)
+
+    const unrelatedLogin = await request(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: unrelatedEmail, password: 'unrelated-pass-123' },
+    })
+    authCookie = unrelatedLogin.response.headers.get('set-cookie')?.split(';', 1)[0]
+    const unrelatedList = await request(baseUrl, '/api/tasks')
+    assert.equal(unrelatedList.payload.data.some((task) => task._id === receivedTask.id), true)
+
+    authCookie = assigneeLogin.response.headers.get('set-cookie')?.split(';', 1)[0]
+    const assigneeList = await request(baseUrl, '/api/tasks')
+    assert.equal(assigneeList.payload.data.some((task) => task._id === receivedTask.id), true)
+
+    const rejected = await request(baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: {
+        title: 'Rejected assignment',
+        description: 'Task assigned to an unregistered email',
+        priority: 'Low',
+        status: 'Pending',
+        dueDate: '2026-12-09',
+        assigneeEmail: 'missing@example.test',
+      },
+    })
+    assert.equal(rejected.response.status, 404)
+    assert.match(rejected.payload.message, /No registered account/) 
+
+    authCookie = adminCookie
+    assigneeSocket.close()
+  })
+
   await verify('task validation, referenced user, and protected fields', async () => {
     let result = await request(baseUrl, '/api/tasks', {
       method: 'POST',
@@ -329,7 +407,7 @@ async function run() {
     assert.equal(result.response.status, 400)
     result = await request(baseUrl, '/api/tasks', {
       method: 'POST',
-      body: { title: 'Missing owner', user: '000000000000000000000000' },
+      body: { title: 'Missing assignee', description: 'Assignee validation task', assigneeEmail: 'missing@example.test' },
     })
     assert.equal(result.response.status, 404)
     result = await request(baseUrl, `/api/tasks/${taskId}`, {
@@ -422,18 +500,16 @@ async function run() {
     assert.equal(updated.payload.data.status, 'Completed')
 
     let result = await request(baseUrl, `/api/users/${userId}`, { method: 'DELETE' })
-    assert.equal(result.response.status, 409)
+    assert.equal(result.response.status, 204)
     result = await request(baseUrl, `/api/tasks/${taskId}`, { method: 'DELETE' })
     assert.equal(result.response.status, 204)
     taskId = undefined
     result = await request(baseUrl, `/api/tasks/${updated.payload.data._id}`)
     assert.equal(result.response.status, 404)
 
-    result = await request(baseUrl, `/api/users/${userId}`, { method: 'DELETE' })
-    assert.equal(result.response.status, 204)
-    userId = undefined
-    result = await request(baseUrl, `/api/users/${updated.payload.data.user}`)
+    result = await request(baseUrl, `/api/users/${userId}`)
     assert.equal(result.response.status, 404)
+    userId = undefined
   })
 }
 

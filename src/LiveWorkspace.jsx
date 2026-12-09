@@ -24,7 +24,7 @@ function mergeMessages(current, incoming, newestFirst = false) {
     .sort((left, right) => newestFirst ? new Date(right.createdAt) - new Date(left.createdAt) : new Date(left.createdAt) - new Date(right.createdAt))
 }
 
-export default function LiveWorkspace({ api, currentUser, isVisible, onUnreadChange }) {
+export default function LiveWorkspace({ api, currentUser, tasks = [], isVisible, onUnreadChange }) {
   const [activities, setActivities] = useState([])
   const [messages, setMessages] = useState([])
   const [connection, setConnection] = useState('connecting')
@@ -105,6 +105,12 @@ export default function LiveWorkspace({ api, currentUser, isVisible, onUnreadCha
         <Card appearance="outline" className="live-panel activity-panel">
           <header className="live-panel__heading"><div><h2>Activity</h2><p>Task updates visible to your account</p></div><span>{activities.length}</span></header>
           <div className="activity-list" aria-live="polite">
+            {tasks.length ? tasks.map((task) => (
+              <article className="activity-item" key={`task-${task.id}`}>
+                <span className="activity-item__marker activity-item__marker--created" />
+                <div><p><strong>{task.title}</strong> created in the workspace</p><time>{task.status || 'Pending'}{task.priority ? ` - ${task.priority} priority` : ''}</time></div>
+              </article>
+            )) : null}
             {activities.length ? activities.map((activity) => (
               <article className="activity-item" key={activity.id}>
                 <span className={`activity-item__marker activity-item__marker--${activity.type.split('.')[1]}`} />

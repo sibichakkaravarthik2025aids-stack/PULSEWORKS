@@ -9,6 +9,7 @@
  * @property {TaskStatus} status
  * @property {TaskPriority} priority
  * @property {string} dueDate
+ * @property {string} [assigneeEmail]
  *
  * @typedef {Omit<Task, 'id'>} CreateTaskInput
  *
@@ -23,8 +24,10 @@
  * @property {() => Promise<{success: boolean}>} logout
  * @property {() => Promise<Task[]>} listTasks
  * @property {(input: CreateTaskInput) => Promise<Task>} createTask
+ * @property {(taskId: number | string) => Promise<{success: boolean}>} deleteTask
  * @property {() => Promise<Activity[]>} listActivity
  * @property {() => Promise<ChatMessage[]>} listChatMessages
+ * @property {(content: string) => Promise<ChatMessage>} sendChatMessage
  * @property {() => import('socket.io-client').Socket} connectRealtime
  * @property {(taskId: number | string) => Promise<{summary: string, taskId?: string}>} summarizeTask
  * @property {() => Promise<Task[]>} resetTasks

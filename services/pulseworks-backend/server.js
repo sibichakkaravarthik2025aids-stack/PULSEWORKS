@@ -15,10 +15,13 @@ const notFound = require('./middleware/notFound');
 
 const authRoutes = require('./routes/authRoutes');
 const taskRoutes = require('./routes/taskRoutes');
-const userRoutes = require('./routes/userRoutes');const aiRoutes = require('./routes/aiRoutes')
-const activityRoutes = require('./routes/activityRoutes')
-const chatRoutes = require('./routes/chatRoutes')
-const { attachRealtime } = require('./utils/realtime')
+const userRoutes = require('./routes/userRoutes');
+const aiRoutes = require('./routes/aiRoutes');
+const activityRoutes = require('./routes/activityRoutes');
+const chatRoutes = require('./routes/chatRoutes');
+
+const { attachRealtime } = require('./utils/realtime');
+
 const frontendUrl = process.env.FRONTEND_URL;
 
 if (!frontendUrl) {
@@ -26,6 +29,7 @@ if (!frontendUrl) {
 }
 
 let frontendOrigin;
+let frontendOrigins;
 
 try {
   const parsedFrontendUrl = new URL(frontendUrl);
@@ -35,6 +39,13 @@ try {
   }
 
   frontendOrigin = parsedFrontendUrl.origin;
+  frontendOrigins = [frontendOrigin]
+
+  if (parsedFrontendUrl.hostname === 'localhost') {
+    frontendOrigins.push(`http://127.0.0.1:${parsedFrontendUrl.port || '5173'}`)
+  } else if (parsedFrontendUrl.hostname === '127.0.0.1') {
+    frontendOrigins.push(`http://localhost:${parsedFrontendUrl.port || '5173'}`)
+  }
 } catch {
   throw new Error('FRONTEND_URL must be a valid URL.');
 }
@@ -49,7 +60,7 @@ app.use(helmet());
 app.use(
   cors({
     origin(origin, callback) {
-      callback(null, !origin || origin === frontendOrigin);
+      callback(null, !origin || frontendOrigins.includes(origin));
     },
     credentials: true,
   })
@@ -68,18 +79,20 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/activity', activityRoutes);
 app.use('/api/chat', chatRoutes);
 
-// Welcome route
-app.get('/', (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'Welcome to PulseWorks Backend API'
-  });
+// Serve React frontend
+const frontendPath = path.join(__dirname, '../web/dist');
+
+app.use(express.static(frontendPath));
+
+// React frontend fallback
+app.get(/^(?!\/api(?:\/|$)).*/, (req, res) => {
+  res.sendFile(path.join(frontendPath, 'index.html'));
 });
 
-// 404 middleware - keep this after all routes
+// 404 middleware
 app.use(notFound);
 
-// Global error middleware - keep this last
+// Global error middleware
 app.use(errorMiddleware);
 
 // Start server
@@ -88,24 +101,23 @@ async function startServer() {
     await connectDB();
 
     const port = Number(process.env.PORT) || 5000;
+
     const server = createServer(app);
-    const io = attachRealtime(server, frontendOrigin);
+
+    const io = attachRealtime(server, frontendOrigins);
+
     app.set('io', io);
 
     server.listen(port, () => {
       console.log('-----------------------------------');
-      console.log('PulseWorks Backend Started!');
-      console.log(`Server URL: http://localhost:${port}`);
-      console.log(`Users API: http://localhost:${port}/api/users`);
-      console.log(`Tasks API: http://localhost:${port}/api/tasks`);
+      console.log('PulseWorks Application Started!');
+      console.log(`Frontend URL: http://localhost:${port}`);
+      console.log(`Backend API: http://localhost:${port}/api`);
       console.log('-----------------------------------');
     });
 
   } catch (error) {
-    console.error(
-      'Unable to start PulseWorks API because the database connection failed.'
-    );
-
+    console.error('Unable to start PulseWorks API:', error);
     process.exitCode = 1;
   }
 }

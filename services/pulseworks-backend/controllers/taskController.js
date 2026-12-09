@@ -2,7 +2,6 @@ const Task = require('../models/Task')
 const User = require('../models/User')
 const uploadImage = require('../config/cloudinary')
 const asyncHandler = require('../middleware/asyncHandler')
-const { forbidden } = require('../middleware/auth')
 const { recordTaskActivity } = require('../utils/activity')
 const {
   assertAllowedFields,
@@ -12,7 +11,7 @@ const {
   validateObjectId,
 } = require('../utils/validation')
 
-const createFields = ['title', 'description', 'priority', 'status', 'dueDate', 'user']
+const createFields = ['title', 'description', 'priority', 'status', 'dueDate', 'assigneeEmail', 'user']
 const updateFields = ['title', 'description', 'priority', 'status', 'dueDate']
 const priorities = ['Low', 'Medium', 'High']
 const statuses = ['Pending', 'In progress', 'Completed']
@@ -47,6 +46,9 @@ function parseTaskFields(body, allowedFields, options = {}) {
     }
     updates.dueDate = parsedDate
   }
+  if (Object.prototype.hasOwnProperty.call(body, 'assigneeEmail')) {
+    updates.assigneeEmail = readString(body, 'assigneeEmail', { required: true, maxLength: 254 }).toLowerCase()
+  }
   if (Object.prototype.hasOwnProperty.call(body, 'user')) {
     updates.user = validateObjectId(body.user, 'user')
   }
@@ -58,23 +60,33 @@ const createTask = asyncHandler(async (req, res) => {
   const fields = parseTaskFields(req.body, createFields, {
     requiredFields: ['title'],
   })
-  if (req.user.role === 'member') {
-    fields.user = req.user._id
-  } else if (!fields.user) {
-    fields.user = req.user._id
+  const assignee = fields.assigneeEmail
+    ? await User.findOne({ email: fields.assigneeEmail })
+    : req.user
+  delete fields.assigneeEmail
+  if (!assignee) {
+    throw notFound('No registered account uses that assignee email.')
   }
-  if (!(await User.exists({ _id: fields.user }))) {
-    throw notFound('Referenced user not found.')
-  }
+
+  fields.creator = req.user._id
+  fields.assignee = assignee._id
+  fields.user = assignee._id
 
   const task = await Task.create(fields)
   await recordTaskActivity(req, 'task.created', task).catch((error) => console.error('Unable to record task activity.', error))
+  const io = req.app.get('io')
+  if (io) {
+    const payload = {
+      id: task._id.toString(),
+      task,
+    }
+    io.to('workspace:chat').emit('task:new', payload)
+  }
   return res.status(201).json({ success: true, data: task })
 })
 
 const getTasks = asyncHandler(async (req, res) => {
-  const filter = req.user.role === 'admin' ? {} : { user: req.user._id }
-  const tasks = await Task.find(filter).sort({ createdAt: -1 })
+  const tasks = await Task.find({}).sort({ createdAt: -1 })
   return res.json({ success: true, data: tasks })
 })
 
@@ -84,9 +96,6 @@ const getTaskById = asyncHandler(async (req, res) => {
   if (!task) {
     throw notFound('Task not found.')
   }
-  if (req.user.role !== 'admin' && task.user.toString() !== req.user._id.toString()) {
-    throw forbidden()
-  }
   return res.json({ success: true, data: task })
 })
 
@@ -95,9 +104,6 @@ const updateTask = asyncHandler(async (req, res) => {
   const updates = parseTaskFields(req.body, updateFields, { requireAtLeastOne: true })
   const existingTask = await Task.findById(id)
   if (!existingTask) throw notFound('Task not found.')
-  if (req.user.role !== 'admin' && existingTask.user.toString() !== req.user._id.toString()) {
-    throw forbidden()
-  }
   const task = await Task.findByIdAndUpdate(id, updates, {
     new: true,
     runValidators: true,
@@ -110,6 +116,8 @@ const updateTask = asyncHandler(async (req, res) => {
     task.status === 'Completed' && existingTask.status !== 'Completed' ? 'task.completed' : 'task.updated',
     task,
   ).catch((error) => console.error('Unable to record task activity.', error))
+  const io = req.app.get('io')
+  if (io) io.to('workspace:chat').emit('task:updated', { id: task._id.toString(), task })
   return res.json({ success: true, data: task })
 })
 
@@ -119,9 +127,6 @@ const addTaskAttachment = asyncHandler(async (req, res) => {
   if (!task) {
     throw notFound('Task not found.')
   }
-  if (req.user.role !== 'admin' && task.user.toString() !== req.user._id.toString()) {
-    throw forbidden()
-  }
   if (!req.file) {
     throw badRequest('An image file is required.')
   }
@@ -130,6 +135,8 @@ const addTaskAttachment = asyncHandler(async (req, res) => {
   task.attachments.push(attachmentUrl)
   await task.save()
   await recordTaskActivity(req, 'task.updated', task).catch((error) => console.error('Unable to record task activity.', error))
+  const io = req.app.get('io')
+  if (io) io.to('workspace:chat').emit('task:updated', { id: task._id.toString(), task })
   return res.status(201).json({ success: true, data: task })
 })
 
@@ -137,14 +144,13 @@ const deleteTask = asyncHandler(async (req, res) => {
   const id = validateObjectId(req.params.id)
   const existingTask = await Task.findById(id)
   if (!existingTask) throw notFound('Task not found.')
-  if (req.user.role !== 'admin' && existingTask.user.toString() !== req.user._id.toString()) {
-    throw forbidden()
-  }
   const task = await Task.findByIdAndDelete(id)
   if (!task) {
     throw notFound('Task not found.')
   }
   await recordTaskActivity(req, 'task.deleted', existingTask).catch((error) => console.error('Unable to record task activity.', error))
+  const io = req.app.get('io')
+  if (io) io.to('workspace:chat').emit('task:deleted', { id: existingTask._id.toString() })
   return res.status(204).end()
 })
 
