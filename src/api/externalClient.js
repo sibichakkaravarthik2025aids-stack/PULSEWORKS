@@ -40,6 +40,9 @@ const summaryResponseSchema = z.object({
   summary: z.string().trim().min(1).max(500),
   taskId: z.string().optional(),
 }).strict()
+const chatResponseSchema = z.object({
+  reply: z.string().trim().min(1).max(4000),
+}).strict()
 const requestTimeoutMs = 10000
 
 function parseBaseUrl(value) {
@@ -161,6 +164,14 @@ export function createExternalClient(baseUrl) {
         body: '{}',
       })
       return parseResponse(summaryResponseSchema, response.data)
+    },
+    async chatWithAssistant(message, history = []) {
+      const response = await request('ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message, history }),
+      })
+      return parseResponse(chatResponseSchema, response.data)
     },
     async createTask(input) {
       const validatedInput = taskSchema.parse(input)

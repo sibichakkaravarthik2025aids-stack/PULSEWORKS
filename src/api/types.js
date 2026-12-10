@@ -30,6 +30,7 @@
  * @property {(content: string) => Promise<ChatMessage>} sendChatMessage
  * @property {() => import('socket.io-client').Socket} connectRealtime
  * @property {(taskId: number | string) => Promise<{summary: string, taskId?: string}>} summarizeTask
+ * @property {(message: string, history?: AssistantMessage[]) => Promise<{reply: string}>} chatWithAssistant
  * @property {() => Promise<Task[]>} resetTasks
  * @property {boolean} canReset
  * @property {'demo' | 'external' | 'unconfigured' | 'invalid'} mode
@@ -49,4 +50,8 @@
  * @property {{id: string, name: string}} sender
  * @property {string} message
  * @property {string} createdAt
+ *
+ * @typedef {object} AssistantMessage
+ * @property {'user' | 'assistant'} role
+ * @property {string} content
  */

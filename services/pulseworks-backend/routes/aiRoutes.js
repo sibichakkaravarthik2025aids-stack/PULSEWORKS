@@ -1,6 +1,6 @@
 const express = require('express')
 const rateLimit = require('express-rate-limit')
-const { summarizeTask, summarizeTaskById } = require('../controllers/aiController')
+const { chat, summarizeTask, summarizeTaskById } = require('../controllers/aiController')
 const { requireAuth } = require('../middleware/auth')
 
 const router = express.Router()
@@ -18,6 +18,7 @@ const aiLimiter = rateLimit({
 
 router.use(requireAuth)
 router.use(aiLimiter)
+router.post('/chat', chat)
 router.post('/summarize', summarizeTask)
 router.post('/tasks/:id/summarize', summarizeTaskById)
 
