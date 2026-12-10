@@ -82,10 +82,12 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/activity', activityRoutes);
 app.use('/api/chat', chatRoutes);
 
-// Serve frontend
-const frontendPath = path.join(__dirname, '../web/dist');
-
-app.use(express.static(frontendPath));
+app.get('/', (req, res) => {
+  res.json({
+    success: true,
+    message: 'PulseWorks Backend is running!'
+  });
+});
 
 app.get(/^(?!\/api(?:\/|$)).*/, (req, res) => {
   res.sendFile(path.join(frontendPath, 'index.html'));
