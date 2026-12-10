@@ -145,7 +145,7 @@ PULSEWORK/
 │       ├── routes/
 │       └── __tests__/
 ├── package.json
-└── vite.config.js
+└── vite..js
 ```
 
 ---
