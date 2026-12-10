@@ -22,13 +22,13 @@ const chatRoutes = require('./routes/chatRoutes');
 
 const { attachRealtime } = require('./utils/realtime');
 
+// Frontend URL configuration
 const frontendUrl = process.env.FRONTEND_URL;
 
 if (!frontendUrl) {
   throw new Error('FRONTEND_URL is required.');
 }
 
-let frontendOrigin;
 let frontendOrigins;
 
 try {
@@ -38,25 +38,28 @@ try {
     throw new Error('Invalid frontend URL.');
   }
 
-  frontendOrigin = parsedFrontendUrl.origin;
-  frontendOrigins = [frontendOrigin]
+  frontendOrigins = [parsedFrontendUrl.origin];
 
   if (parsedFrontendUrl.hostname === 'localhost') {
-    frontendOrigins.push(`http://127.0.0.1:${parsedFrontendUrl.port || '5173'}`)
+    frontendOrigins.push(
+      `http://127.0.0.1:${parsedFrontendUrl.port || '5173'}`
+    );
   } else if (parsedFrontendUrl.hostname === '127.0.0.1') {
-    frontendOrigins.push(`http://localhost:${parsedFrontendUrl.port || '5173'}`)
+    frontendOrigins.push(
+      `http://localhost:${parsedFrontendUrl.port || '5173'}`
+    );
   }
 } catch {
   throw new Error('FRONTEND_URL must be a valid URL.');
 }
 
+// Express application
 const app = express();
 
-// Security middleware
 app.disable('x-powered-by');
 app.use(helmet());
 
-// CORS restriction
+// CORS
 app.use(
   cors({
     origin(origin, callback) {
@@ -66,7 +69,7 @@ app.use(
   })
 );
 
-// Request parsing and sanitization
+// Middleware
 app.use(cookieParser());
 app.use(express.json({ limit: '10kb' }));
 app.use(mongoSanitize());
@@ -79,28 +82,29 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/activity', activityRoutes);
 app.use('/api/chat', chatRoutes);
 
-// Serve React frontend
+// Serve frontend
 const frontendPath = path.join(__dirname, '../web/dist');
 
 app.use(express.static(frontendPath));
 
-// React frontend fallback
 app.get(/^(?!\/api(?:\/|$)).*/, (req, res) => {
   res.sendFile(path.join(frontendPath, 'index.html'));
 });
 
-// 404 middleware
+// Error handling
 app.use(notFound);
-
-// Global error middleware
 app.use(errorMiddleware);
 
 // Start server
 async function startServer() {
   try {
+    console.log('Connecting to MongoDB...');
+
     await connectDB();
 
-    const port = Number(process.env.PORT) || 5000;
+    console.log('MongoDB connected successfully.');
+
+    const PORT = Number(process.env.PORT) || 5000;
 
     const server = createServer(app);
 
@@ -108,17 +112,22 @@ async function startServer() {
 
     app.set('io', io);
 
-    server.listen(port, () => {
+    server.on('error', (error) => {
+      console.error('Server error:', error);
+      process.exit(1);
+    });
+
+    server.listen(PORT, '0.0.0.0', () => {
       console.log('-----------------------------------');
       console.log('PulseWorks Application Started!');
-      console.log(`Frontend URL: http://localhost:${port}`);
-      console.log(`Backend API: http://localhost:${port}/api`);
+      console.log(`Server running on port ${PORT}`);
+      console.log(`Backend API: /api`);
       console.log('-----------------------------------');
     });
 
   } catch (error) {
     console.error('Unable to start PulseWorks API:', error);
-    process.exitCode = 1;
+    process.exit(1);
   }
 }
 
