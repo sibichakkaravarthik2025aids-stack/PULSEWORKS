@@ -121,6 +121,36 @@ function TaskCard({ task, onDelete }) {
   )
 }
 
+function DocumentQaPanel({ api }) {
+  const [documents, setDocuments] = useState([])
+  const [file, setFile] = useState(null)
+  const [documentId, setDocumentId] = useState('')
+  const [question, setQuestion] = useState('')
+  const [answer, setAnswer] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => { api.listDocuments?.().then(setDocuments).catch(() => {}) }, [api])
+  async function upload() {
+    if (!file) return
+    setBusy(true); setError('')
+    try { const document = await api.uploadDocument(file); setDocuments((current) => [document, ...current]); setDocumentId(document.id); setFile(null) } catch (uploadError) { setError(uploadError.message || 'Could not index the document.') } finally { setBusy(false) }
+  }
+  async function ask(event) {
+    event.preventDefault(); if (!question.trim()) return
+    setBusy(true); setError('')
+    try { setAnswer(await api.askDocument(question, documentId || undefined)) } catch (askError) { setError(askError.message || 'Could not answer the document question.') } finally { setBusy(false) }
+  }
+  return <Card appearance="outline" className="document-qa-panel">
+    <div className="section-heading"><div><h2>Ask your documents</h2><p>Upload a document, then ask questions grounded in its contents.</p></div><SparkleRegular /></div>
+    <div className="document-qa-upload"><Input type="file" accept=".pdf,.docx,.txt,.md,.csv,.json" onChange={(event) => setFile(event.target.files?.[0] || null)} /><Button appearance="secondary" onClick={upload} disabled={!file || busy}>{busy ? 'Indexing...' : 'Upload & index'}</Button></div>
+    {documents.length > 0 && <Field label="Document"><select value={documentId} onChange={(event) => setDocumentId(event.target.value)}><option value="">All indexed documents</option>{documents.filter((document) => document.status === 'ready').map((document) => <option value={document.id} key={document.id}>{document.filename}</option>)}</select></Field>}
+    <form onSubmit={ask} className="document-qa-form"><Textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What does this document say about...?" rows={3} /><Button appearance="primary" type="submit" disabled={!question.trim() || busy}>Ask question</Button></form>
+    {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
+    {answer && <div className="document-answer"><strong>Answer</strong><p>{answer.answer}</p>{answer.sources.length > 0 && <small>Based on {answer.sources.length} document excerpts.</small>}</div>}
+  </Card>
+}
+
 function App() {
   const previewState = api.mode === 'demo' ? getPreviewState() : 'data'
   const [currentUser, setCurrentUser] = useState(null)
@@ -530,6 +560,8 @@ function App() {
           <Card appearance="outline"><span className="summary__icon summary__icon--amber"><TimerRegular /></span><div><strong>{counts.progress}</strong><p>In progress</p></div></Card>
           <Card appearance="outline"><span className="summary__icon summary__icon--green"><CheckmarkRegular /></span><div><strong>{counts.done}</strong><p>Completed</p></div></Card>
         </section>
+
+        <DocumentQaPanel api={api} />
 
         <section id="tasks" className="tasks-section">
           <div className="section-heading">

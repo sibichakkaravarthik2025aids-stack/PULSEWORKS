@@ -57,6 +57,9 @@ export const mockClient = {
     }
     return { reply: 'I can help with PulseWorks tasks, coding questions, and technical explanations. Tell me what you need.' }
   },
+  async listDocuments() { return [] },
+  async uploadDocument(file) { return { id: String(Date.now()), filename: file.name, mimeType: file.type || 'text/plain', size: file.size, chunkCount: 1, status: 'ready' } },
+  async askDocument() { return { answer: 'Document questions are available when the external PulseWorks backend is connected.', sources: [] } },
   async resetTasks() {
     tasks = initialTasks.map((task) => ({ ...task }))
     return await applyState(tasks.map((task) => ({ ...task })))

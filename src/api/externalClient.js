@@ -43,6 +43,10 @@ const summaryResponseSchema = z.object({
 const chatResponseSchema = z.object({
   reply: z.string().trim().min(1).max(4000),
 }).strict()
+const documentSchema = z.object({
+  id: z.string().min(1), filename: z.string(), mimeType: z.string(), size: z.number(), chunkCount: z.number(), status: z.enum(['processing', 'ready', 'failed']), createdAt: z.string().optional(),
+}).strict()
+const documentAnswerSchema = z.object({ answer: z.string(), sources: z.array(z.object({ index: z.number(), score: z.number(), preview: z.string() }).strict()) }).strict()
 const requestTimeoutMs = 10000
 
 function parseBaseUrl(value) {
@@ -172,6 +176,20 @@ export function createExternalClient(baseUrl) {
         body: JSON.stringify({ message, history }),
       })
       return parseResponse(chatResponseSchema, response.data)
+    },
+    async listDocuments() {
+      const response = await request('documents')
+      return parseResponse(z.array(documentSchema), response.data)
+    },
+    async uploadDocument(file) {
+      const body = new FormData()
+      body.append('document', file)
+      const response = await request('documents/upload', { method: 'POST', body })
+      return documentSchema.parse(response.data)
+    },
+    async askDocument(question, documentId) {
+      const response = await request('documents/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, ...(documentId ? { documentId } : {}) }) })
+      return documentAnswerSchema.parse(response.data)
     },
     async createTask(input) {
       const validatedInput = taskSchema.parse(input)

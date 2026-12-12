@@ -19,3 +19,14 @@ Configure `AI_API_KEY` on the backend to proxy summaries through `AI_API_URL` (a
 Authenticated clients can call `POST /api/ai/summarize` with `{ "title": "...", "description": "..." }`, or `POST /api/tasks/:id/summarize` / `POST /api/ai/tasks/:id/summarize` to summarize a task owned by the current user. Both task routes enforce authentication and ownership. AI routes are rate-limited and return `429` when the configured limit is reached.
 
 Send `POST /api/tasks/:id/attachments` as `multipart/form-data` with one file field named `image`. JPEG, PNG, GIF, and WebP files are accepted up to 5 MiB. The API checks the image signature, uploads it to Cloudinary over HTTPS, and appends the Cloudinary HTTPS URL to the task's `attachments` array in MongoDB.
+## Ask Questions on Attachment Documents
+
+The document Q&A API is available under `/api/documents` for authenticated users:
+
+- `POST /api/documents/upload` — multipart form field `document`; accepts PDF, DOCX, TXT, Markdown, CSV, and JSON.
+- `GET /api/documents` — lists the signed-in user's indexed documents.
+- `POST /api/documents/ask` — JSON `{ "question": "...", "documentId": "optional-id" }`.
+
+Documents are parsed into overlapping chunks and embedded with `EMBEDDING_MODEL`. MongoDB stores the chunks and embeddings. If `PINECONE_API_KEY` and `PINECONE_INDEX_HOST` are configured, vectors are also upserted and queried in Pinecone. If `MONGO_VECTOR_INDEX` is configured, it must be an Atlas Vector Search index on `DocumentChunk.embedding` with a filterable `owner` field; without it, the service uses a bounded MongoDB cosine-similarity fallback.
+
+For Atlas Vector Search, create an index named `document_chunks_vector` with a vector field matching the embedding dimensions returned by the selected model and a filter field for `owner`.
